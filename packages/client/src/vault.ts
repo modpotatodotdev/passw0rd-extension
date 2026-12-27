@@ -62,17 +62,20 @@ export class VaultIntegrityError extends Error {
 }
 
 export class OpenVault {
+  declare private readonly backend: VaultBackend;
+  declare private readonly keys: VaultKeys;
+
+  constructor(backend: VaultBackend, keys: VaultKeys) {
+    this.backend = backend;
+    this.keys = keys;
+  }
+
   /** Entries that failed authentication (corrupt, tampered or moved). */
   unreadable = 0;
   migration: MigrationReport | null = null;
   private byId = new Map<string, VaultItem>();
   private pending = Promise.resolve();
   private refreshing?: Promise<void>;
-
-  constructor(
-    private readonly backend: VaultBackend,
-    private readonly keys: VaultKeys,
-  ) {}
 
   get tag(): string {
     return this.keys.tagHex;
@@ -400,11 +403,15 @@ export async function planUnlock(
 // ---------------------------------------------------------------------------
 
 export class VaultManager {
+  declare readonly backend: VaultBackend;
+  declare private readonly options: UnlockOptions;
+
+  constructor(backend: VaultBackend, options: UnlockOptions = {}) {
+    this.backend = backend;
+    this.options = options;
+  }
+
   private readonly open = new Map<string, OpenVault>();
-  constructor(
-    readonly backend: VaultBackend,
-    private readonly options: UnlockOptions = {},
-  ) {}
 
   get vaults(): OpenVault[] {
     return [...this.open.values()];

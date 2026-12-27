@@ -36,8 +36,11 @@ function chunks<T>(list: T[], size: number): T[][] {
 // ---------------------------------------------------------------------------
 
 export class RemoteBackend implements VaultBackend {
+  declare private readonly api: ApiClient;
+  constructor(api: ApiClient) {
+    this.api = api;
+  }
   readonly kind = "remote" as const;
-  constructor(private readonly api: ApiClient) {}
 
   async getKdf() {
     const k = await this.api.kdf();
@@ -168,8 +171,11 @@ async function exclusive<T>(task: () => Promise<T>): Promise<T> {
 }
 
 export class LocalBackend implements VaultBackend {
+  declare private readonly store: KeyValueStore;
+  constructor(store: KeyValueStore) {
+    this.store = store;
+  }
   readonly kind = "local" as const;
-  constructor(private readonly store: KeyValueStore) {}
 
   private async read(): Promise<LocalData> {
     const raw = await this.store.get(LOCAL_V2_KEY);
