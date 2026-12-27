@@ -1,4 +1,4 @@
-import { toBase64, fromBase64 } from "@passw0rd/crypto";
+import { encryptEntry, generateEntryId, importKeys, toBase64, fromBase64 } from "@passw0rd/crypto";
 import type { DecryptedEntry } from "@passw0rd/types";
 import { describe, expect, it } from "vitest";
 import {
@@ -8,6 +8,8 @@ import {
   LOCAL_V2_KEY,
   LocalBackend,
   MemoryStore,
+  RemoteBackend,
+  VaultIntegrityError,
   VaultManager,
   isFirstRun,
   planUnlock,
@@ -199,6 +201,119 @@ describe("vault lifecycle", () => {
   });
 });
 
+describe("refresh and conditional writes", () => {
+  const stale = { status: 409, code: "stale_entry" };
+
+  it("rejects an outdated editor before and after refresh and never revives a deleted item", async () => {
+    const { backend, store } = seededBackend();
+    const manager = new VaultManager(backend);
+    const a = await unlockNew(manager, PW);
+    const original = await a.add(entry("first"));
+    const b = await unlockExisting(new VaultManager(new LocalBackend(store)), PW);
+    const { id, revision } = original;
+    expect(revision).toBe((await backend.getVault(a.tag))!.entries[0]!.iv);
+    await b.update(id, entry("second"));
+    await expect(a.update(id, entry("stale"))).rejects.toMatchObject(stale);
+    await expect(a.remove(id)).rejects.toMatchObject(stale);
+    expect(a.items()[0]).toEqual(original);
+
+    await manager.refresh();
+    const latest = manager.items()[0]!;
+    expect(latest.entry.title).toBe("second");
+    expect(latest.revision).not.toBe(revision);
+    await expect(a.update(id, entry("stale"), revision)).rejects.toMatchObject(stale);
+    await expect(a.remove(id, revision)).rejects.toMatchObject(stale);
+    await a.remove(id, latest.revision);
+    await expect(b.update(id, entry("after-delete"))).rejects.toMatchObject({ status: 404 });
+    await expect(b.remove(id)).rejects.toMatchObject({ status: 404 });
+    await b.refresh();
+    expect(b.items()).toEqual([]);
+  });
+
+  it("serializes cross-client initialization, independent inserts, and competing updates", async () => {
+    const store = new MemoryStore();
+    const one = new LocalBackend(store);
+    const two = new LocalBackend(store);
+    const [first, second] = await Promise.all([one.getKdf(), two.getKdf()]);
+    expect(first).toEqual(second);
+    const { backend, store: shared } = seededBackend();
+    const a = await unlockNew(new VaultManager(backend), PW);
+    const { id } = await a.add(entry("shared"));
+    const b = await unlockExisting(new VaultManager(new LocalBackend(shared)), PW);
+    await Promise.all([a.add(entry("left")), b.add(entry("right"))]);
+    const race = await Promise.allSettled([a.update(id, entry("one")), b.update(id, entry("two"))]);
+    expect(race.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(race.find((r) => r.status === "rejected")).toMatchObject({ reason: stale });
+    await Promise.all([a.refresh(), b.refresh()]);
+    expect(a.items()).toEqual(b.items());
+    expect(a.items()).toHaveLength(3);
+    expect(a.items().find((i) => i.id === id)?.entry.title).toBe(race[0].status === "fulfilled" ? "one" : "two");
+  });
+
+  it("coalesces reads, orders them around writes, and preserves the revision captured at call time", async () => {
+    const { backend } = seededBackend();
+    const manager = new VaultManager(backend);
+    const a = await unlockNew(manager, PW);
+    const { id } = await a.add(entry("initial"));
+    let reads = 0;
+    const read = backend.getVault.bind(backend);
+    backend.getVault = (tag) => { reads++; return read(tag); };
+    const first = manager.refresh();
+    const duplicate = manager.refresh();
+    const edit = a.update(id, entry("edited"));
+    const after = manager.refresh();
+    const queuedDelete = a.remove(id);
+    await Promise.all([first, duplicate, edit, after, expect(queuedDelete).rejects.toMatchObject(stale)]);
+    expect(reads).toBe(2);
+    expect(a.items()[0]?.entry.title).toBe("edited");
+    const inFlight = manager.refresh();
+    manager.lockAll();
+    await inFlight;
+    expect(manager.items()).toEqual([]);
+    expect(manager.isUnlocked).toBe(false);
+  });
+
+  it("keeps a valid snapshot on read failure, verifies the key check, and clears a deleted vault", async () => {
+    const { backend } = seededBackend();
+    const a = await unlockNew(new VaultManager(backend), PW);
+    const item = await a.add(entry("keep"));
+    const read = backend.getVault.bind(backend);
+    backend.getVault = async () => { throw new ApiError("offline", 0); };
+    await expect(a.refresh()).rejects.toMatchObject({ status: 0 });
+    expect(a.items()).toEqual([item]);
+    backend.getVault = async (tag) => {
+      const snapshot = (await read(tag))!;
+      snapshot.vault.keyCheck = "invalid";
+      snapshot.entries = [];
+      return snapshot;
+    };
+    await expect(a.refresh()).rejects.toBeInstanceOf(VaultIntegrityError);
+    expect(a.items()).toEqual([item]);
+    backend.getVault = read;
+    await backend.deleteVault(a.tag);
+    await expect(a.refresh()).rejects.toMatchObject({ status: 404 });
+    expect(a.items()).toEqual([]);
+  });
+
+  it("preserves unfamiliar encrypted records outside password lists and edits", async () => {
+    const { backend } = seededBackend();
+    const a = await unlockNew(new VaultManager(backend, { keepKeys: true }), PW);
+    const login = await a.add(entry("normal", { kind: "login" }));
+    const id = generateEntryId();
+    const keys = await importKeys(await a.exportKeys());
+    const other = { id, ...(await encryptEntry(keys, id, { ...entry("other"), kind: "future" })) };
+    await backend.addEntries(a.tag, [other]);
+    await a.refresh();
+    expect(a.items()).toEqual([login]);
+    expect(a.unreadable).toBe(0);
+    await expect(a.remove(id, other.iv)).rejects.toMatchObject({ status: 404 });
+    await a.update(login.id, entry("edited"));
+    const reopened = await unlockExisting(new VaultManager(backend), PW);
+    expect(reopened.items().map((i) => i.entry.title)).toEqual(["edited"]);
+    expect((await backend.getVault(a.tag))!.entries.find((i) => i.id === id)).toMatchObject(other);
+  });
+});
+
 describe("v1 -> v2 migration", () => {
   it("first unlock after the upgrade re-encrypts v1 entries and deletes the old rows", async () => {
     const { store, backend } = seededBackend();
@@ -221,6 +336,8 @@ describe("v1 -> v2 migration", () => {
     expect(vault.migration).toEqual({ migrated: 3, remaining: 0 });
     expect(vault.items().map((i) => i.entry.title).sort()).toEqual(old.slice().sort());
     expect(vault.items().find((i) => i.entry.title === "bank")!.entry.password).toBe("pw-bank");
+    const bank = vault.items().find((i) => i.entry.title === "bank")!;
+    expect(bank.revision).toBe((await backend.getVault(vault.tag))!.entries.find((i) => i.id === bank.id)!.iv);
 
     // Old rows are gone; the new ones are v2 and survive a re-unlock without migration.
     expect(store.data.has(LOCAL_V1_KEY)).toBe(false);
@@ -275,6 +392,33 @@ describe("ApiClient", () => {
     await new ApiClient({ baseUrl: "", getToken: () => "tok", fetchImpl: g.fetchImpl }).kdf();
     expect((g.calls[0]!.init.headers as Record<string, string>).Authorization).toBe("Bearer tok");
     expect(g.calls[0]!.init.credentials).toBe("omit");
+  });
+
+  it("uses a mandatory precondition for remote edits and never falls back to legacy writes", async () => {
+    let supported = false;
+    const f = fakeFetch((_url, init) => {
+      if (init.method === "GET") return { body: { success: true, data: supported ? { conditionalWrites: true } : {} } };
+      return { status: 409, body: { success: false, error: "Changed", code: "stale_entry" } };
+    });
+    const remote = new RemoteBackend(new ApiClient({ baseUrl: "", fetchImpl: f.fetchImpl }));
+    const blob = { ciphertext: "new", iv: "newIV" };
+    await remote.getVault("v");
+    await expect(remote.updateEntry("v", "id", blob, "previous")).rejects.toMatchObject({ status: 428 });
+    await expect(remote.deleteEntry("v", "id", "previous")).rejects.toMatchObject({ status: 428 });
+    expect(f.calls).toHaveLength(1);
+    supported = true;
+    await remote.getVault("v");
+    await expect(remote.updateEntry("v", "id", blob, "previous")).rejects.toMatchObject({ code: "stale_entry" });
+    await expect(remote.deleteEntry("v", "id", "previous")).rejects.toMatchObject({ status: 409 });
+    expect(f.calls.map(({ init }) => init.method)).toEqual(["GET", "GET", "PUT", "DELETE"]);
+    for (const { url, init } of f.calls.slice(2)) {
+      expect(url).toBe("/api/vaults/v/entries/id/conditional");
+      expect(new Headers(init.headers).get("X-Passw0rd-Revision")).toBe("previous");
+    }
+    supported = false;
+    await remote.getVault("v");
+    await expect(remote.deleteEntry("v", "id", "previous")).rejects.toMatchObject({ status: 428 });
+    expect(f.calls).toHaveLength(5);
   });
 
   it("maps error envelopes to ApiError with code and Retry-After", async () => {

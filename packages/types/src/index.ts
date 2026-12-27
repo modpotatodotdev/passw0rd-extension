@@ -108,6 +108,10 @@ export interface StoredEntry {
 export interface VaultResponse {
   vault: VaultHeader;
   entries: StoredEntry[];
+  /** Omitted by servers predating conditional entry updates and deletes. */
+  conditionalWrites?: boolean;
+  /** Whether the server also rejects older clients' unconditional writes. */
+  revisionRequired?: boolean;
 }
 
 /** A v1 entry: PBKDF2-SHA256 600k with a per-entry salt. Migration only. */
@@ -122,6 +126,8 @@ export interface LegacyEntry {
 
 /** Decrypted on the client — NEVER sent to / stored on the server */
 export interface DecryptedEntry {
+  /** Existing password records have no discriminator. Other kinds are not logins. */
+  kind?: "login";
   title: string;
   username: string;
   password: string;

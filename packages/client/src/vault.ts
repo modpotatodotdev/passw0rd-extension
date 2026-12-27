@@ -30,10 +30,13 @@ import type { DecryptedEntry, LegacyEntry, StoredEntry } from "@passw0rd/types";
 import { ApiError } from "./api";
 import type { BlobEntry, VaultBackend } from "./backend";
 import { BATCH_SIZE } from "./backend";
+import { checkRevision } from "./revision";
 
 export interface VaultItem {
   id: string;
   entry: DecryptedEntry;
+  /** Opaque revision to retain with the editor's copy until save or delete. */
+  revision: string;
   updatedAt?: number;
 }
 
@@ -59,18 +62,17 @@ export class VaultIntegrityError extends Error {
 }
 
 export class OpenVault {
-  declare private readonly backend: VaultBackend;
-  declare private readonly keys: VaultKeys;
-
-  constructor(backend: VaultBackend, keys: VaultKeys) {
-    this.backend = backend;
-    this.keys = keys;
-  }
-
   /** Entries that failed authentication (corrupt, tampered or moved). */
   unreadable = 0;
   migration: MigrationReport | null = null;
   private byId = new Map<string, VaultItem>();
+  private pending = Promise.resolve();
+  private refreshing?: Promise<void>;
+
+  constructor(
+    private readonly backend: VaultBackend,
+    private readonly keys: VaultKeys,
+  ) {}
 
   get tag(): string {
     return this.keys.tagHex;
@@ -90,12 +92,49 @@ export class OpenVault {
     this.byId.set(item.id, item);
   }
 
+  // A slow read must never replace a newer successful write. Consecutive refreshes
+  // share a read, but a refresh following a queued edit must wait for that edit.
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    this.refreshing = undefined;
+    const result = this.pending.then(task);
+    this.pending = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  /** Reload and authenticate a complete snapshot without re-entering the master password. */
+  refresh(): Promise<void> {
+    if (this.refreshing) return this.refreshing;
+    const refresh = this.enqueue(async () => {
+      const res = await this.backend.getVault(this.tag);
+      if (!res) {
+        this.byId.clear();
+        this.unreadable = 0;
+        throw new ApiError("Vault not found", 404);
+      }
+      if (res.vault.tag !== this.tag || !(await verifyKeyCheck(this.keys, res.vault.keyCheck))) {
+        throw new VaultIntegrityError();
+      }
+      const fresh = await readVault(this.backend, this.keys, res.entries);
+      this.byId = fresh.byId;
+      this.unreadable = fresh.unreadable;
+    }).finally(() => {
+      if (this.refreshing === refresh) this.refreshing = undefined;
+    });
+    this.refreshing = refresh;
+    return refresh;
+  }
+
   async add(entry: DecryptedEntry): Promise<VaultItem> {
     return (await this.addMany([entry]))[0]!;
   }
 
-  async addMany(entries: DecryptedEntry[]): Promise<VaultItem[]> {
+  addMany(entries: DecryptedEntry[]): Promise<VaultItem[]> {
+    return this.enqueue(() => this.storeEntries(entries));
+  }
+
+  private async storeEntries(entries: DecryptedEntry[]): Promise<VaultItem[]> {
     if (entries.length === 0) return [];
+    if (!entries.every(isLogin)) throw new ApiError("Expected a login entry", 400);
     const sealed = await Promise.all(
       entries.map(async (entry) => {
         const id = generateEntryId();
@@ -109,7 +148,7 @@ export class OpenVault {
       const slice = sealed.slice(i, i + BATCH_SIZE);
       await this.backend.addEntries(this.tag, slice.map((s) => s.blob));
       for (const s of slice) {
-        const item = { id: s.blob.id, entry: s.entry, updatedAt: now };
+        const item = { id: s.blob.id, entry: s.entry, revision: s.blob.iv, updatedAt: now };
         this.byId.set(item.id, item);
         added.push(item);
       }
@@ -117,21 +156,30 @@ export class OpenVault {
     return added;
   }
 
-  async update(id: string, entry: DecryptedEntry): Promise<void> {
-    const blob = await encryptEntry(this.keys, id, entry);
-    await this.backend.updateEntry(this.tag, id, blob);
-    this.byId.set(id, { id, entry, updatedAt: Math.floor(Date.now() / 1000) });
+  update(id: string, entry: DecryptedEntry, expectedRevision = this.byId.get(id)?.revision): Promise<void> {
+    return this.enqueue(async () => {
+      const revision = checkRevision(this.byId.get(id)?.revision, expectedRevision);
+      if (!isLogin(entry)) throw new ApiError("Expected a login entry", 400);
+      const blob = await encryptEntry(this.keys, id, entry);
+      await this.backend.updateEntry(this.tag, id, blob, revision);
+      this.byId.set(id, { id, entry, revision: blob.iv, updatedAt: Math.floor(Date.now() / 1000) });
+    });
   }
 
-  async remove(id: string): Promise<void> {
-    await this.backend.deleteEntry(this.tag, id);
-    this.byId.delete(id);
+  remove(id: string, expectedRevision = this.byId.get(id)?.revision): Promise<void> {
+    return this.enqueue(async () => {
+      const revision = checkRevision(this.byId.get(id)?.revision, expectedRevision);
+      await this.backend.deleteEntry(this.tag, id, revision);
+      this.byId.delete(id);
+    });
   }
 
   /** Deletes the whole vault from storage and forgets its keys. */
-  async destroy(): Promise<void> {
-    await this.backend.deleteVault(this.tag);
-    this.byId.clear();
+  destroy(): Promise<void> {
+    return this.enqueue(async () => {
+      await this.backend.deleteVault(this.tag);
+      this.byId.clear();
+    });
   }
 }
 
@@ -158,8 +206,8 @@ async function probeLegacy(legacy: LegacyEntry[], password: string): Promise<boo
     while (!found && next < legacy.length) {
       const l = legacy[next++]!;
       try {
-        await decryptLegacyV1({ ciphertext: l.ciphertext, iv: l.iv, salt: l.salt }, password);
-        found = true;
+        const entry = await decryptLegacyV1<DecryptedEntry>({ ciphertext: l.ciphertext, iv: l.iv, salt: l.salt }, password);
+        if (isLogin(entry)) found = true;
       } catch {
         // another password's entry, or damaged
       }
@@ -209,7 +257,7 @@ export async function migrateLegacyEntries(
           { ciphertext: l.ciphertext, iv: l.iv, salt: l.salt },
           password,
         );
-        decrypted.push({ legacyId: l.id, entry });
+        if (isLogin(entry)) decrypted.push({ legacyId: l.id, entry });
       } catch {
         // not ours
       }
@@ -234,17 +282,24 @@ export async function migrateLegacyEntries(
       slice.map((d) => d.legacyId),
     );
     const now = Math.floor(Date.now() / 1000);
-    for (const s of sealed) vault.putItem({ id: s.blob.id, entry: s.entry, updatedAt: now });
+    for (const s of sealed) vault.putItem({ id: s.blob.id, entry: s.entry, revision: s.blob.iv, updatedAt: now });
     migrated += slice.length;
   }
   return { migrated, remaining: legacy.length - migrated };
+}
+
+// Unknown kinds remain encrypted in storage, outside password lists and exports.
+// Earlier clients wrote untagged logins.
+function isLogin(entry: DecryptedEntry): boolean {
+  return entry != null && (entry.kind === undefined || entry.kind === "login") && typeof entry.password === "string";
 }
 
 async function readVault(backend: VaultBackend, keys: VaultKeys, entries: StoredEntry[]): Promise<OpenVault> {
   const vault = new OpenVault(backend, keys);
   for (const e of entries) {
     try {
-      vault.putItem({ id: e.id, entry: await decryptEntry<DecryptedEntry>(keys, e.id, e), updatedAt: e.updatedAt });
+      const entry = await decryptEntry<DecryptedEntry>(keys, e.id, e);
+      if (isLogin(entry)) vault.putItem({ id: e.id, entry, revision: e.iv, updatedAt: e.updatedAt });
     } catch {
       vault.unreadable++;
     }
@@ -345,18 +400,22 @@ export async function planUnlock(
 // ---------------------------------------------------------------------------
 
 export class VaultManager {
-  declare readonly backend: VaultBackend;
-  declare private readonly options: UnlockOptions;
-
-  constructor(backend: VaultBackend, options: UnlockOptions = {}) {
-    this.backend = backend;
-    this.options = options;
-  }
-
   private readonly open = new Map<string, OpenVault>();
+  constructor(
+    readonly backend: VaultBackend,
+    private readonly options: UnlockOptions = {},
+  ) {}
 
   get vaults(): OpenVault[] {
     return [...this.open.values()];
+  }
+
+  /** Refresh only already-unlocked vaults. A concurrent lock cannot reopen one. */
+  async refresh(): Promise<void> {
+    const results = await Promise.allSettled(this.vaults.map((v) => v.refresh()));
+    for (const result of results) {
+      if (result.status === "rejected") throw result.reason;
+    }
   }
 
   /** Same as `planUnlock`, but opened vaults are registered with this manager. */
