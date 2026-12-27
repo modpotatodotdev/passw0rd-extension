@@ -33,6 +33,20 @@ Click a login field to pick a saved account. Click a new password field to gener
 
 ![The passw0rd menu offers two example logins below an email field.](docs/fill.png)
 
+### Trying the 0.5 source build
+
+Choose **Open another vault** to use more than one master password in the same account. Choose the active vault in the toolbar. Only that vault suggests logins. Pick a destination when saving with more than one vault open. You can lock them individually or together. Changing accounts closes all open vaults.
+
+**Refresh** checks for edits from other devices. Before filling, the extension checks that the selected login is current. If a remote vault cannot be reached, reconnect and retry. Updating a synced login requires the server with revision checks. Local vaults work offline.
+
+**Settings** lets you hide field suggestions, stop save prompts, or turn passw0rd off for an exact host. To use the toolbar alongside another password manager, turn off both suggestions and save prompts.
+
+**Wallet** is optional. Turn on address or payment card filling in Settings, unlock a vault, then add an item. These items stay encrypted in this browser under the chosen vault's key. They do not sync or go into password exports. Keep another copy. Removing the extension can erase them. Delete them individually under **Edit** before losing access to that vault.
+
+- Cards must be entered by hand. Enter the security code directly at checkout each time. Use synthetic cards when testing this build.
+- Addresses default to manual entry. You can ask to save or enable automatic saving with **Undo**. This requires one unlocked vault and a compatible address form without payment or password fields.
+- Check the destination shown in the toolbar, then choose **Fill**. The site can read the values immediately. The extension never submits the order. Filling requires one clearly marked HTTPS form in the top page. Card forms must use POST. Embedded payment frames and cross-site forms are intentionally skipped.
+
 ### Update without losing your vault
 
 Keep a separate backup of any local-only passwords. A local vault belongs to the extension in that browser profile. Removing the extension can erase it. A store install or a copy in a different folder may have separate storage.

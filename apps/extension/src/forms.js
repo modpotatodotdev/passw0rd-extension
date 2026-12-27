@@ -14,8 +14,20 @@ export const words = (...elements) =>
     .toLowerCase();
 
 const isCode = (field) => hint(field).includes("one-time-code") || /(^|[\s_-])(otp|totp|2fa|mfa|one[\s_-]?time)/.test(words(field));
-const isPassword = (field) => (field.type === "password" || knownPasswords.has(field)) && !isCode(field);
-const isName = (field) => ["text", "email", "tel"].includes(field.type) && !knownPasswords.has(field) && !isCode(field);
+// Stores often mask the verification code with type=password. Never send a
+// payment field through the login or generator paths, even as a username.
+function payment(field) {
+  if (/\bcc-/.test(hint(field))) return true;
+  const label = [...(field.labels ?? [])].map(l => l.textContent).join(" ");
+  const text = (words(field) + " " + label).replace(/[^a-z0-9]/gi, "");
+  if (/cvv|cvc|cvn|cav2|cardverification|securitycode|cardnumber|cardpin|ccnum|cardcode/i.test(text)) return true;
+  if (field.type !== "password" && !knownPasswords.has(field)) return false;
+  const form = field.form;
+  return (field.maxLength > 0 && field.maxLength <= 4) ||
+    !!(form && Element.prototype.querySelector.call(form, 'input[autocomplete*="cc-" i], input[name*="cardnumber" i], input[name*="card_number" i]'));
+}
+const isPassword = (field) => (field.type === "password" || knownPasswords.has(field)) && !isCode(field) && !payment(field);
+const isName = (field) => ["text", "email", "tel"].includes(field.type) && !knownPasswords.has(field) && !isCode(field) && !payment(field);
 export const shown = (field) => field.isConnected && field.checkVisibility({ visibilityProperty: true, opacityProperty: true });
 const usable = (field) =>
   shown(field) && !field.disabled && !field.readOnly;
@@ -106,22 +118,40 @@ export function typedFirstStep(scope) {
 export function typedLogin(scope) {
   const filled = (fields) => fields.map((f) => f.value).find(Boolean);
   const password = filled(newPasswordFields(scope)) || filled(passwordFields(scope));
-  return password ? { username: usernameField(scope, passwordFields(scope)[0])?.value.trim() ?? "", password } : null;
+  // An unlabeled 3- or 4-digit masked value may be a card code.
+  return password && !/^\s*\d{3,4}\s*$/.test(password) ? { username: usernameField(scope, passwordFields(scope)[0])?.value.trim() ?? "", password } : null;
 }
 
-/** Sets a value the way typing does, so frameworks that track their inputs notice. */
-export function type(field, value) {
+// Check every target first. Set all values before dispatching events so an input
+// handler cannot redirect the second half of a fill or cause a partial overwrite.
+export function fillFields(pairs) {
   const { set } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
-  set.call(field, value);
-  field.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
-  field.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+  for (const [field, value] of pairs) set.call(field, value);
+  for (const [field] of pairs) {
+    field.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    field.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+  }
 }
 
-export function fillLogin(scope, { username, password }, at) {
+// Allow switching accounts after clearing a password we filled. Never remember
+// passwords here, or replace a username entered by the user or another manager.
+const filledNames = new WeakMap();
+export function fillLogin(scope, { username, password }, at, usernameOnly = false) {
   const passwords = passwordFields(scope);
-  const target = at && isPassword(at) ? at : (passwords.find((f) => !hint(f).includes("new-password")) ?? passwords[0]);
-  const name = usernameField(scope, target);
-  if (name && username) type(name, username);
-  if (target && password) type(target, password);
-  return !!target;
+  const target = passwords.includes(at) ? at : (passwords.find((f) => !hint(f).includes("new-password")) ?? passwords[0]);
+  const name = usernameOnly ? at : usernameField(scope, target);
+  if (usernameOnly ? !usable(name) || !isName(name) : !target) return { success: false };
+  const switchName = !usernameOnly && !target.value && name && filledNames.get(name) === name.value && username;
+  if ((name?.value && name.value !== username && !switchName) ||
+      (!usernameOnly && target.value && target.value !== password)) {
+    return { success: false, occupied: true };
+  }
+  const pairs = [];
+  if (name && username && name.value !== username) {
+    pairs.push([name, username]);
+    filledNames.set(name, username);
+  }
+  if (!usernameOnly && password && !target.value) pairs.push([target, password]);
+  fillFields(pairs);
+  return { success: true };
 }

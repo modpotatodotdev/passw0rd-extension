@@ -4,13 +4,30 @@
 // offers to save it. The page it runs on may be hostile: see box.js for how the interface
 // is kept from it, and background.js for what this script is allowed to ask.
 
+import "./wallet-content.js";
 import { SETS, randomPassword } from "@passw0rd/crypto/generate";
+import { PREFS, preferences } from "./preferences.js";
 import { el, icon, openBox } from "./box.js";
-import { fillLogin, findPasswords, newPasswordFields, purposeOf, rememberPasswords, scopeOf, shown, type, typedFirstStep, typedLogin, usernameField, words } from "./forms.js";
+import { fillFields, fillLogin, findPasswords, newPasswordFields, purposeOf, rememberPasswords, scopeOf, shown, typedFirstStep, typedLogin, usernameField, words } from "./forms.js";
 
 const COPY = ["M9 9h11v11H9z", "M5 15H4V4h11v1"];
 const MORE = ["M12 5v.01", "M12 12v.01", "M12 19v.01"];
 const TICK = ["M5 13l4 4 10-10"];
+
+// Never send typed credentials to the worker on a site where saving is off.
+let settings;
+async function applyPreferences() {
+  settings = await preferences(location.hostname);
+  if (!settings.inline) closeBox();
+  if (!settings.save) {
+    sending = null;
+    asking?.close();
+  }
+}
+const ready = applyPreferences();
+chrome.storage.onChanged?.addListener((changes, area) => {
+  if (area === "local" && changes[PREFS]) void applyPreferences();
+});
 
 /** Null when the extension was updated or removed under an open page. */
 async function ask(message) {
@@ -56,7 +73,7 @@ async function usePopup(field) {
 /** False when there is nothing to offer. */
 async function offerLogins(field, usernameOnly) {
   const found = await ask({ type: "LOGINS_FOR_PAGE" });
-  if (!field.matches(":focus")) return true; // they moved on
+  if (!settings?.inline || !field.matches(":focus")) return true; // they moved on
   if (found?.state === "locked") {
     const box = show(field, row("Unlock passw0rd", "to fill your login", (event) => box.press(event, () => usePopup(field))), "passw0rd is locked");
     return true;
@@ -66,11 +83,12 @@ async function offerLogins(field, usernameOnly) {
   const list = el("div");
   const box = show(field, list, "Saved logins");
   async function fill(id) {
-    const entry = await ask({ type: "LOGIN_TO_FILL", id, usernameOnly });
+    const entry = await ask({ type: "LOGIN_TO_FILL", id, snapshot: found.snapshot, usernameOnly });
+    if (open?.box !== box || !settings?.inline) return;
+    if (!entry) return usePopup(field);
     finish(field);
-    if (!entry) return;
-    if (usernameOnly) type(field, entry.username);
-    else fillLogin(scopeOf(field), entry, field);
+    const result = fillLogin(scopeOf(field), entry, field, usernameOnly);
+    if (result.occupied) show(field, el("p", { class: "ask" }, "Clear the existing login before filling another."), "passw0rd");
   }
   for (const login of found.logins.slice(0, 5)) {
     list.append(
@@ -148,10 +166,12 @@ async function offerNewPassword(field) {
   const covered = () => say("Something on this page is in the way");
   function onUse() {
     const scope = scopeOf(field);
-    for (const f of newPasswordFields(scope)) type(f, password);
+    const fields = newPasswordFields(scope);
+    if (!fields.length || fields.some((f) => f.value)) return say("Clear the new password fields first");
+    fillFields(fields.map((f) => [f, password]));
     finish(field);
     // Some sites never send a form we can see. Without this the new password could be lost.
-    void ask({ type: "SAVE_CREDENTIAL_OFFER", quiet: true, username: usernameField(scope, field)?.value.trim() ?? "", password });
+    if (settings?.save) void ask({ type: "SAVE_CREDENTIAL_OFFER", quiet: true, username: usernameField(scope, field)?.value.trim() ?? "", password });
   }
   async function onCopy() {
     const copied = await navigator.clipboard?.writeText(password).then(() => true, () => false);
@@ -190,6 +210,7 @@ let lastField = null; // for the popup's Fill
 
 async function offerAt(field) {
   lastField = field;
+  if (!settings?.inline) return;
   if (open?.field === field) return;
   rememberPasswords(field.getRootNode());
   const purpose = purposeOf(field);
@@ -229,7 +250,7 @@ document.addEventListener("pointerdown", (event) => {
 document.addEventListener("focusout", (event) => {
   const field = fieldOf(event);
   if (field === finished) finished = null;
-  if (event.isTrusted && field?.value && purposeOf(field) === "username") void ask({ type: "FIRST_STEP", username: field.value.trim() });
+  if (settings?.save && event.isTrusted && field?.value && purposeOf(field) === "username") void ask({ type: "FIRST_STEP", username: field.value.trim() });
   setTimeout(() => {
     const at = document.activeElement;
     if (open && at !== open.box.host && !open.field.matches(":focus")) closeBox();
@@ -250,11 +271,12 @@ document.addEventListener("keydown", (event) => {
 
 let asking = null;
 
-function askToSave({ hostname, username, update }) {
+function askToSave({ id, hostname, username, update, choose }) {
+  if (!settings?.save) return;
   asking?.close();
   const problem = el("p", { class: "bad", role: "alert" });
   problem.style.display = "none";
-  const yes = el("button", { class: "btn yes", on: { click: (event) => box.press(event, onSave, () => elsewhere("save")) } }, update ? "Update" : "Save");
+  const yes = el("button", { class: "btn yes", on: { click: (event) => box.press(event, onSave, () => elsewhere("save")) } }, choose ? "Choose vault" : update ? "Update" : "Save");
   const no = el("button", { class: "btn", on: { click: (event) => box.press(event, onDrop, () => elsewhere("turn down")) } }, "Don't save");
   const answers = el("div", { class: "answers" }, yes, no);
   const title = el("span", {}, update ? "Update in passw0rd?" : "Save in passw0rd?");
@@ -286,7 +308,7 @@ function askToSave({ hostname, username, update }) {
   box.host.addEventListener("mouseenter", () => clearTimeout(timer));
   box.host.addEventListener("mouseleave", () => closeIn(answers.isConnected ? 8_000 : 1_500));
   function onDrop() {
-    void ask({ type: "CLEAR_PENDING_SAVE" });
+    void ask({ type: "CLEAR_PENDING_SAVE", id });
     box.close();
   }
   function say(message) {
@@ -297,17 +319,17 @@ function askToSave({ hostname, username, update }) {
   async function onSave() {
     clearTimeout(timer);
     yes.textContent = "Saving…";
-    const result = await ask({ type: "SAVE_PENDING", update });
+    const result = await ask({ type: "SAVE_PENDING", id, update });
     if (result?.changed) {
       askToSave(result.changed); // it would replace a password, and this did not say so
     } else if (result?.saved) {
       title.textContent = result.update ? "Updated" : "Saved";
       answers.remove();
       closeIn(1500);
-    } else if (result?.locked) {
+    } else if (result?.choose || result?.locked) {
       if (result.opened) return box.close();
       answers.remove();
-      say("passw0rd is locked. Click its icon in your toolbar to unlock it and save this login.");
+      say(result.choose ? "Click passw0rd in your toolbar to choose a vault." : "passw0rd is locked. Click its icon in your toolbar to unlock it and save this login.");
     } else {
       yes.textContent = "Try again";
       say(result?.error ?? "Could not save this login.");
@@ -316,6 +338,7 @@ function askToSave({ hostname, username, update }) {
 }
 
 async function offerToSave(login) {
+  if (!settings?.save) return;
   closeBox();
   const offer = await ask({ type: "SAVE_CREDENTIAL_OFFER", ...login });
   if (offer) askToSave(offer);
@@ -323,7 +346,7 @@ async function offerToSave(login) {
 
 document.addEventListener("submit", (event) => {
   // A page can send this event by itself, also from a tab in the background.
-  if (document.hidden || !(event.isTrusted || navigator.userActivation?.isActive)) return;
+  if (!settings?.save || document.hidden || !(event.isTrusted || navigator.userActivation?.isActive)) return;
   const login = event.target instanceof HTMLFormElement && typedLogin(event.target);
   if (!login) return;
   sending = null;
@@ -350,6 +373,7 @@ function sender(event) {
 }
 
 function mayHaveSent(event) {
+  if (!settings?.save) return;
   const from = sender(event);
   if (!from) return;
   const scope = from.closest("form") ?? from.getRootNode();
@@ -385,15 +409,20 @@ addEventListener("pagehide", () => {
 });
 
 // The page after a login: the one that asked is gone.
-void ask({ type: "PENDING_SAVE" }).then((offer) => offer && !asking && askToSave(offer));
+void ready.then(async () => {
+  if (!settings?.save) return;
+  const offer = await ask({ type: "PENDING_SAVE" });
+  if (offer && !asking) askToSave(offer);
+});
 
 // --- filling from the popup ---------------------------------------------------------------------
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message?.type !== "FILL_CREDENTIALS") return;
+  if (!settings || settings.blocked) return sendResponse({ success: false });
   // The tab can have moved on since the popup checked it.
   const last = lastField && shown(lastField) ? lastField : null;
   const field = (last && purposeOf(last) ? last : null) ?? findPasswords()[0];
   const here = message.origin === location.origin && field;
-  sendResponse({ success: !!here && fillLogin(scopeOf(field), message, field) });
+  sendResponse(here ? fillLogin(scopeOf(field), message, field) : { success: false });
 });

@@ -175,7 +175,7 @@ test("another site gets nothing, a strict one still works, and locking ends it",
 
   await openPopupOver(site);
   await popup.getByRole("button", { name: "Lock" }).click();
-  expect(await stored("passw0rd_vault"), "no entries and no key left").toBeUndefined();
+  await expect.poll(() => stored("passw0rd_vault"), { message: "no entries and no key left" }).toBeUndefined();
   await popup.reload();
   await expect(popup.getByPlaceholder("Master password", { exact: true })).toBeVisible();
 
@@ -213,6 +213,166 @@ test("another site gets nothing, a strict one still works, and locking ends it",
   await expect(popup.locator(".entry-title")).toHaveCount(2);
 });
 
+test("two open vaults keep separate logins, save destinations and lock times", async () => {
+  await openPopupOver(site);
+  const second = "different master password!";
+  const active = popup.getByLabel("Active vault");
+  await popup.getByRole("button", { name: "Open another vault" }).click();
+  await popup.getByPlaceholder("Master password", { exact: true }).fill(second);
+  await popup.getByRole("button", { name: "Unlock" }).click();
+  await popup.getByPlaceholder("Master password again").fill(second);
+  await popup.getByRole("button", { name: "Create vault" }).click();
+  await expect(active.locator("option:checked")).toHaveText("Vault 2");
+  await expect(popup.locator(".entry-title")).toHaveCount(0);
+  expect(await popup.locator("#master-password-input").inputValue()).toBe("");
+  expect(await popup.locator("#confirm-new-input").inputValue()).toBe("");
+  const other = await stored("passw0rd_vault");
+  expect(other.others).toHaveLength(1);
+  expect(other.others[0].entries).toHaveLength(2);
+  const firstId = other.others[0].openedId;
+
+  // A login in Vault 1 is not offered by the page while Vault 2 is active.
+  await site.bringToFront();
+  await site.goto(SITE);
+  await site.click("#u");
+  await site.waitForTimeout(500);
+  await expect(box(site)).toHaveCount(0);
+  await site.fill("#u", "new@shop.example");
+  await site.fill("#p", "only in the first vault");
+  await site.getByRole("button", { name: "Log in" }).click();
+  await expect(box(site)).toHaveCount(1);
+  const pending = await stored("passw0rd_pending_save");
+  expect(Object.keys(pending.targets)).toHaveLength(2);
+  await openPopupOver(site);
+  await popup.getByLabel("Save to").selectOption(firstId);
+  await popup.locator("#save-prompt-save-btn").click();
+  await expect(popup.getByText("Saved the login for shop.example in Vault 1.")).toBeVisible();
+  const vaults = await stored("passw0rd_vault");
+  expect(vaults.openedId).toBe(other.openedId);
+  expect(vaults.entries).toHaveLength(0);
+  expect(vaults.others[0].entries).toHaveLength(3);
+  await active.selectOption(firstId);
+  await expect(popup.locator(".entry-title")).toHaveCount(3);
+  await active.selectOption(other.openedId);
+  await expect(popup.locator(".entry-title")).toHaveCount(0);
+
+  await popup.getByRole("button", { name: "Lock this vault" }).click();
+  await expect(active.locator("option")).toHaveCount(1);
+  await expect(popup.locator(".entry-title")).toHaveCount(3);
+  expect((await stored("passw0rd_vault")).others).toHaveLength(0);
+  expect(JSON.stringify(await stored("passw0rd_vault")).includes(other.keys.key)).toBe(false);
+
+  // Opening a second vault again reuses its encrypted data. An expired idle vault
+  // is removed even when an OS sleep delayed the lock alarm.
+  await popup.getByRole("button", { name: "Open another vault" }).click();
+  await popup.getByPlaceholder("Master password", { exact: true }).fill(second);
+  await popup.getByRole("button", { name: "Unlock" }).click();
+  await expect(active.locator("option")).toHaveCount(2);
+  await popup.evaluate(async () => {
+    const vault = (await chrome.storage.session.get("passw0rd_vault")).passw0rd_vault;
+    vault.touchedAt -= 16 * 60_000;
+    await chrome.storage.session.set({ passw0rd_vault: vault });
+  });
+  await openPopupOver(site);
+  await expect(active.locator("option")).toHaveCount(1);
+  expect((await stored("passw0rd_vault")).openedId).toBe(firstId);
+  await expect(popup.locator(".entry-title")).toHaveCount(3);
+});
+
+test("an update keeps the offered revision and asks again when another device wins", async () => {
+  const snapshot = () => popup.evaluate(async () => (await chrome.storage.local.get("passw0rd_local_v2")).passw0rd_local_v2);
+  const previous = await snapshot();
+  const offer = async (password: string) => {
+    await site.bringToFront();
+    await site.goto(SITE);
+    await site.fill("#u", "new@shop.example");
+    await site.fill("#p", password);
+    await site.getByRole("button", { name: "Log in" }).click();
+    await expect(box(site)).toHaveCount(1);
+    await openPopupOver(site);
+    await expect(popup.locator("#save-prompt-save-btn")).toHaveText("Update");
+  };
+  await offer("the second version");
+  await popup.locator("#save-prompt-save-btn").click();
+  await expect(popup.getByText("Updated the password for shop.example.")).toBeVisible();
+  await offer("the third version");
+  const original = await stored("passw0rd_pending_save");
+  const firstId = (await stored("passw0rd_vault")).openedId;
+  expect(original.targets[firstId].revision).toBeTruthy();
+
+  // Simulate another writer by swapping the backing store for an authentic but
+  // different encrypted version of this exact login with the same entry ID.
+  await popup.evaluate((data) => chrome.storage.local.set({ passw0rd_local_v2: data }), previous);
+  await popup.getByRole("button", { name: "Refresh" }).click();
+  await expect.poll(async () => (await stored("passw0rd_vault")).entries.some((e: any) => e.password === "only in the first vault")).toBe(true);
+  await popup.locator("#save-prompt-save-btn").click();
+  await expect(popup.getByText("This login changed since you typed it.")).toBeVisible();
+  expect((await snapshot()) === previous).toBe(true);
+  expect((await stored("passw0rd_pending_save")).id).not.toBe(original.id);
+  // A button left over from the earlier question cannot approve the new one.
+  const stale = await popup.evaluate(({ id, target }) => chrome.runtime.sendMessage({ type: "SAVE_PENDING", id, target, update: true }), { id: original.id, target: firstId });
+  expect(stale?.saved).toBeFalsy();
+  await popup.getByRole("button", { name: "Don't save" }).click();
+  await expect.poll(() => stored("passw0rd_pending_save")).toBeUndefined();
+});
+
+test("site exceptions and login preferences suppress prompts, and Lock all clears the session", async () => {
+  await site.bringToFront();
+  await site.goto(SITE);
+  await openPopupOver(site);
+  await popup.getByRole("button", { name: "Settings", exact: true }).click();
+  await popup.getByLabel("Show suggestions in login fields").uncheck();
+  await popup.getByLabel("Offer to save logins").uncheck();
+  await popup.getByRole("button", { name: "Back", exact: true }).click();
+  await site.bringToFront();
+  await site.click("#u");
+  await site.fill("#u", "unsaved@shop.example");
+  await site.fill("#p", "never save this");
+  await site.getByRole("button", { name: "Log in" }).click();
+  await site.waitForTimeout(500);
+  await expect(box(site)).toHaveCount(0);
+  expect(await stored("passw0rd_pending_save")).toBeUndefined();
+  expect(await stored("passw0rd_first_step")).toBeUndefined();
+
+  await openPopupOver(site);
+  await popup.getByRole("button", { name: "Settings", exact: true }).click();
+  await popup.getByLabel("Show suggestions in login fields").check();
+  await popup.getByLabel("Offer to save logins").check();
+  await popup.getByLabel("Turn off on shop.example").check();
+  await popup.getByRole("button", { name: "Back", exact: true }).click();
+  await popup.getByRole("button", { name: "Fill into this page" }).first().click();
+  await expect(popup.getByText("passw0rd is disabled on this site.")).toBeVisible();
+  await expect(site.locator("#p")).toHaveValue("never save this");
+  await popup.getByRole("button", { name: "Settings", exact: true }).click();
+  await popup.getByLabel("Turn off on shop.example").uncheck();
+  await popup.getByRole("button", { name: "Back", exact: true }).click();
+  await popup.getByRole("button", { name: "Fill into this page" }).first().click();
+  await expect(popup.getByText("Clear the existing login before filling another.")).toBeVisible();
+  await expect(site.locator("#u")).toHaveValue("unsaved@shop.example");
+  await expect(site.locator("#p")).toHaveValue("never save this");
+
+  await popup.getByRole("button", { name: "Open another vault" }).click();
+  await popup.getByPlaceholder("Master password", { exact: true }).fill("different master password!");
+  await popup.getByRole("button", { name: "Unlock" }).click();
+  await expect(popup.getByLabel("Active vault").locator("option")).toHaveCount(2);
+  await site.bringToFront();
+  await site.goto(SITE);
+  await site.fill("#u", "cancel@shop.example");
+  await site.fill("#p", "pending at lock");
+  await site.getByRole("button", { name: "Log in" }).click();
+  await expect.poll(() => stored("passw0rd_pending_save")).toBeTruthy();
+  await popup.getByRole("button", { name: "Lock all" }).click();
+  await expect(popup.getByPlaceholder("Master password", { exact: true })).toBeVisible();
+  await expect(popup.getByRole("button", { name: "Wallet" })).toHaveCount(0);
+  await expect(popup.getByRole("button", { name: "Settings" })).toBeVisible();
+  await expect.poll(() => stored("passw0rd_pending_save")).toBeUndefined();
+  expect(await stored("passw0rd_first_step")).toBeUndefined();
+  expect(await stored("passw0rd_vault")).toBeUndefined();
+  await popup.getByPlaceholder("Master password", { exact: true }).fill(MASTER);
+  await popup.getByRole("button", { name: "Unlock" }).click();
+  await expect(popup.locator(".entry-title")).toHaveCount(3);
+});
+
 test("a page that only looks like the site, a lock halfway, and a new account", async () => {
   // Uploaded files that a site shows in a sandbox have its address, but are not the site.
   await site.bringToFront();
@@ -248,11 +408,11 @@ test("a page that only looks like the site, a lock halfway, and a new account", 
   await expect.poll(() => stored("passw0rd_pending_save"), { timeout: 8000 }).toBeUndefined();
   expect(await stored("passw0rd_vault")).toBeUndefined();
 
-  // Someone else signs in: a login waiting for an unlock has to be asked about again.
+  // Someone else signs in: the login waiting for an unlock is wiped with the old account.
   await popup.evaluate(async () => {
     await chrome.storage.local.set({ passw0rd_local_mode: "false" });
     await chrome.storage.session.set({ passw0rd_pending_save: { id: "x", at: Date.now(), wanted: true, url: "https://shop.example", hostname: "shop.example", username: "a", password: "b" } });
     await chrome.cookies.set({ url: "https://api.usepassw0rd.com/", name: "__Host-passw0rd_session", value: "someone-else", path: "/", secure: true });
   });
-  await expect.poll(async () => (await stored("passw0rd_pending_save")).wanted).toBe(false);
+  await expect.poll(() => stored("passw0rd_pending_save")).toBeUndefined();
 });
