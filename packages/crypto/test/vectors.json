@@ -1,0 +1,57 @@
+{
+ "small": {
+  "password": "correct horse battery staple",
+  "salt": "AAECAwQFBgcICQoLDA0ODw==",
+  "m": 64,
+  "t": 2,
+  "p": 1,
+  "vaultSalt": "ZGVmZ2hpamtsbW5vcHFycw==",
+  "vaultKey": "2df47ede6358ed17a9976d4fcedb897a10036d432a4acef17d263bfc98bd20ac",
+  "tag": "984f1fea4cd9ac560596f8ce3e47f378",
+  "encKey": "b49a9c7cc755ac7a940761f1bf49d8d9cfaf49fc8ac7537568fa17a621a98c6f",
+  "entryId": "0123456789abcdef0123456789abcdef",
+  "iv": "MjM0NTY3ODk6Ozw9",
+  "plaintext": "{\"title\":\"Example\",\"username\":\"u\",\"password\":\"p\"}",
+  "ciphertext": "3CaAjnjAXYGdk1U8p71soKnZCMG6rF6QVZU9o5Ok6wKocFMuh13zf0oBX7T5dM2pK5dov/FqqLnR3OBQgLA5pl8=",
+  "keyCheck": "RkdISUpLTE1OT1BRTJgoZv3GDM7fQnqho7B5DkAI8p75At3Zi1Gbcs6ld9zfm4iIZ9J77zmHYw=="
+ },
+ "prod": {
+  "password": "correct horse battery staple",
+  "salt": "AAECAwQFBgcICQoLDA0ODw==",
+  "m": 65536,
+  "t": 3,
+  "p": 1,
+  "vaultSalt": "ZGVmZ2hpamtsbW5vcHFycw==",
+  "vaultKey": "0d1a3c6523c8f06e4e0af9c515aa5b5448cfebd6838f2d52c3d8b6ef8ddc3c2e",
+  "tag": "56c7af5a89d172032522cac869dd7875",
+  "encKey": "923c29e980033b756402c4a39ded80f404c3098f8154f254c109c7f1712617f2",
+  "entryId": "0123456789abcdef0123456789abcdef",
+  "iv": "MjM0NTY3ODk6Ozw9",
+  "plaintext": "{\"title\":\"Example\",\"username\":\"u\",\"password\":\"p\"}",
+  "ciphertext": "NO+FLGJmukJXL1u6CYth914V31e1eVUnrKQuLFi/UcPsGlHZf60kPqd79r7pPJQMQgEli/aCAj6XuPpWo9AFqes=",
+  "keyCheck": "RkdISUpLTE1OT1BRXhKjuhpnCU+jFoAyjeOZe4k648AjDmo3BrTYkj+W6X9UQgON/CwQHcd6Ig=="
+ },
+ "unicode-nfkc": {
+  "password": "\uff50\uff41\uff53\uff53\uff57\uff10\uff52\uff44-\u00fcn\u00efcode-\u2713",
+  "salt": "EBESExQVFhcYGRobHB0eHw==",
+  "m": 64,
+  "t": 2,
+  "p": 1,
+  "vaultSalt": "yMnKy8zNzs/Q0dLT1NXW1w==",
+  "vaultKey": "6471459ebd80d08241a5dc1895a81350d1bd6135d0b0b8bc3725844bb98f542c",
+  "tag": "20df5c72cd7e67126bd8efc7f01ee4c0",
+  "encKey": "202000f9a44959d714a23a9a59d0979d20ef6eacf5f142fce64cc1ac94d1d207",
+  "entryId": "0123456789abcdef0123456789abcdef",
+  "iv": "MjM0NTY3ODk6Ozw9",
+  "plaintext": "{\"title\":\"Example\",\"username\":\"u\",\"password\":\"p\"}",
+  "ciphertext": "Lkx6lRYE5UxA9gqvNoYhbhWwPOg01YushNUaV8hDMUMRV42U6qYp46jWvb+fNAQhV+daL7bEU3lKp5W9UMbNXX4=",
+  "keyCheck": "RkdISUpLTE1OT1BRJ7+/qnlnBsI0MQOWgXq2Iplh08cL6vIuRaeCor5LgMYbECiabcIDl6RzuA=="
+ },
+ "v1": {
+  "password": "legacy master pw 123",
+  "salt": "ICEiIyQlJicoKSorLC0uLw==",
+  "iv": "WltcXV5fYGFiY2Rl",
+  "ciphertext": "XQiHbDqzgRedw7b+WiBrtHXD+P1RME05TugaDG/902eAeiU4htUOvmonG1EgH5j2jQtl7GYUkg1DlcFWMx7D+U6Sr+Y=",
+  "plaintext": "{\"title\":\"Old\",\"username\":\"o\",\"password\":\"old-pass\"}"
+ }
+}

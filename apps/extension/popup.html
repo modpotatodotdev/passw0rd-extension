@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>passw0rd</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div id="app">
+    <header class="header">
+      <h1>passw0rd</h1>
+    </header>
+
+    <!-- Not authenticated state -->
+    <div id="login-view" class="view" style="display: none;">
+      <p class="description">Sign in on the website, then open this again.</p>
+      <a href="https://usepassw0rd.com" target="_blank" rel="noopener" class="btn btn-primary" id="open-vault-btn">
+        Sign in
+      </a>
+      <button class="btn btn-secondary" id="use-local-btn">
+        Use without an account
+      </button>
+      <p class="hint">Passwords stay in this browser and are not synced.</p>
+    </div>
+
+    <!-- Master password unlock -->
+    <div id="unlock-view" class="view" style="display: none;">
+      <p class="description" id="unlock-description">Enter your master password to unlock.</p>
+      <form id="unlock-form">
+        <label for="master-password-input" class="sr-only">Master password</label>
+        <input type="password" id="master-password-input" placeholder="Master password" class="text-input" autocomplete="off" />
+        <button type="submit" class="btn btn-primary" id="unlock-btn">Unlock</button>
+      </form>
+      <div id="confirm-new" style="display: none;">
+        <p class="description" id="confirm-new-text"></p>
+        <form id="confirm-new-form">
+          <label for="confirm-new-input" class="sr-only">Re-enter master password</label>
+          <input type="password" id="confirm-new-input" placeholder="Master password again" class="text-input" autocomplete="off" />
+          <button type="submit" class="btn btn-primary" id="confirm-new-btn">Create vault</button>
+          <button type="button" class="btn btn-secondary" id="confirm-new-cancel">Cancel</button>
+        </form>
+      </div>
+      <p class="error-message" id="unlock-error" role="alert" style="display: none;"></p>
+      <button class="link-btn" id="sign-out-btn">Sign out</button>
+    </div>
+
+    <!-- Authenticated vault view -->
+    <div id="vault-view" class="view" style="display: none;">
+      <div id="save-prompt" class="save-prompt" style="display: none;">
+        <div id="save-prompt-text" class="save-prompt-text"></div>
+        <div class="save-prompt-actions">
+          <button class="btn btn-primary" id="save-prompt-save-btn">Save</button>
+          <button class="btn btn-secondary" id="save-prompt-dismiss-btn">Don't save</button>
+        </div>
+      </div>
+      <p class="fill-note" id="fill-note" role="status" style="display: none;"></p>
+      <div class="search-container">
+        <label for="search-input" class="sr-only">Search passwords</label>
+        <input type="text" id="search-input" placeholder="Search passwords" class="search-input" />
+      </div>
+      <div id="entries-list" class="entries-list">
+        <p class="empty-state">No passwords yet. Log in on a site to save one.</p>
+      </div>
+      <div class="footer-actions">
+        <button class="btn btn-secondary" id="lock-btn">Lock</button>
+      </div>
+    </div>
+
+    <footer class="footer">
+      <a href="https://usepassw0rd.com" target="_blank" rel="noopener">usepassw0rd.com</a>
+      <a href="https://usepassw0rd.com/terms" target="_blank" rel="noopener">Terms</a>
+      <a href="https://usepassw0rd.com/privacy" target="_blank" rel="noopener">Privacy</a>
+      <a href="mailto:support@usepassw0rd.com" target="_blank" rel="noopener">Support</a>
+    </footer>
+  </div>
+
+  <script src="src/popup.js" type="module"></script>
+</body>
+</html>

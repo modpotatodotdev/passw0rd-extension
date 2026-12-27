@@ -1,0 +1,340 @@
+/* The colours and type of usepassw0rd.com (apps/web/src/styles/global.css). */
+@font-face {
+  font-family: "passw0rd Zero";
+  src: url("fonts/passw0rd-zero.woff2") format("woff2");
+  font-weight: 200 800;
+  unicode-range: U+0030;
+}
+
+@font-face {
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("fonts/atkinson-hyperlegible-next.woff2") format("woff2");
+  font-weight: 200 800;
+}
+
+:root {
+  color-scheme: light dark;
+  --ground: #ffffff;
+  --paper: #f4f4f1;
+  --sunk: #e9e9e4;
+  --line: #bdbdb5;
+  --ink: #121210;
+  --soft: #55554e;
+  --action: #121210;
+  --on-action: #ffffff;
+  --action-hover: #3b3b36;
+  --mark: #ffe83d;
+  --on-mark: #121210;
+  --bad: #b3170c;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #121210;
+    --paper: #1e1e1b;
+    --sunk: #2b2b27;
+    --line: #55554e;
+    --ink: #f6f6f1;
+    --soft: #b3b3aa;
+    --action: #f6f6f1;
+    --on-action: #121210;
+    --action-hover: #ffffff;
+    --bad: #ff9c8c;
+  }
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  width: 360px;
+  font: 400 15px/1.45 "passw0rd Zero", "Atkinson Hyperlegible Next", system-ui, sans-serif;
+  background: var(--ground);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+}
+
+#app {
+  display: flex;
+  flex-direction: column;
+  min-height: 420px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.header {
+  padding: 16px 16px 4px;
+}
+
+.header h1 {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+
+.view {
+  flex: 1;
+  padding: 12px 16px 16px;
+}
+
+.description {
+  margin-bottom: 14px;
+  font-size: 17px;
+}
+
+#login-view .description,
+#unlock-view > .description {
+  padding-top: 32px;
+}
+
+.hint {
+  margin-top: 10px;
+  color: var(--soft);
+}
+
+.btn {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 18px;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.btn + .btn {
+  margin-top: 10px;
+}
+
+.btn-primary {
+  background: var(--action);
+  color: var(--on-action);
+}
+
+.btn-primary:hover {
+  background: var(--action-hover);
+}
+
+.btn:disabled {
+  background: var(--sunk);
+  color: var(--soft);
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  background: var(--sunk);
+  color: var(--ink);
+}
+
+.btn-secondary:hover {
+  background: var(--line);
+}
+
+.link-btn {
+  display: block;
+  margin: 16px auto 0;
+  background: none;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.text-input,
+.search-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1.5px solid var(--line);
+  border-radius: 14px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-family: "Atkinson Hyperlegible Next", system-ui, sans-serif;
+}
+
+.text-input {
+  margin-bottom: 10px;
+}
+
+.text-input::placeholder,
+.search-input::placeholder {
+  color: var(--soft);
+}
+
+.error-message {
+  margin-top: 12px;
+  color: var(--bad);
+  font-weight: 600;
+}
+
+.search-container {
+  margin-bottom: 8px;
+}
+
+/* Something the user has to decide or know. */
+.save-prompt,
+.fill-note {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--mark);
+  color: var(--on-mark);
+}
+
+.save-prompt-text {
+  margin-bottom: 10px;
+  overflow-wrap: anywhere;
+}
+
+.save-prompt-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.save-prompt-actions .btn {
+  min-height: 38px;
+  margin: 0;
+  padding: 6px 12px;
+}
+
+.save-prompt .btn-primary {
+  background: #121210;
+  color: #ffffff;
+}
+
+.save-prompt .btn-secondary {
+  background: rgb(18 18 16 / 0.12);
+  color: #121210;
+}
+
+.entries-list {
+  max-height: 280px;
+  margin-inline: -8px;
+  overflow-y: auto;
+}
+
+.entry-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 14px;
+}
+
+.entry-item:hover {
+  background: var(--sunk);
+}
+
+/* Saved for the page in front of the user. */
+.entry-here,
+.entry-here:hover {
+  background: var(--mark);
+  color: var(--on-mark);
+}
+
+.entry-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.entry-title,
+.entry-username {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.35;
+}
+
+.entry-title {
+  font-weight: 600;
+}
+
+.entry-username {
+  font-size: 14px;
+  color: var(--soft);
+}
+
+.entry-here .entry-username {
+  color: inherit;
+}
+
+.entry-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+}
+
+.entry-copy,
+.entry-fill {
+  min-height: 34px;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 14px;
+  color: inherit;
+  cursor: pointer;
+}
+
+.entry-copy {
+  padding: 4px 8px;
+  background: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.entry-fill {
+  margin-left: 4px;
+  padding: 4px 14px;
+  font-weight: 600;
+  background: var(--action);
+  color: var(--on-action);
+}
+
+.entry-here .entry-fill {
+  background: #121210;
+  color: #ffffff;
+}
+
+.empty-state {
+  padding: 28px 8px;
+}
+
+.footer-actions {
+  padding-top: 12px;
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding: 0 16px 16px;
+  font-size: 14px;
+}
+
+.footer a {
+  color: var(--soft);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

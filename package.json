@@ -1,0 +1,21 @@
+{
+  "name": "passw0rd-extension",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "packageManager": "pnpm@10.34.10",
+  "engines": {
+    "node": "^22.12.0 || ^24.0.0 || >=26.0.0"
+  },
+  "scripts": {
+    "build": "pnpm --filter @passw0rd/extension build",
+    "package": "pnpm build && node scripts/package.mjs",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "test:e2e": "pnpm package && playwright test tests/e2e --workers=1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.58.2",
+    "fflate": "0.8.4"
+  }
+}

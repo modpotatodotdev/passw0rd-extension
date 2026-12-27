@@ -1,0 +1,24 @@
+{
+  "name": "@passw0rd/extension",
+  "version": "0.4.0",
+  "private": true,
+  "type": "module",
+  "description": "passw0rd browser extension for Chrome and Firefox",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/*.test.js",
+    "typecheck": "tsc --noEmit",
+    "lint": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/chrome": "0.1.37",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "@fontsource-variable/atkinson-hyperlegible-next": "6.0.0",
+    "@passw0rd/client": "workspace:*",
+    "@passw0rd/crypto": "workspace:*"
+  },
+  "license": "MIT"
+}
