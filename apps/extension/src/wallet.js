@@ -97,7 +97,7 @@ async function settings() {
   panel.append(el("h2", "Wallet on this device"), el("p", "Encrypted with your vault key. Clearing extension data or uninstalling removes these items. Turning filling off keeps them.", "hint"));
   option("addresses", "Address filling");
   option("cards", "Payment card filling");
-  panel.append(el("p", "Cards are added by hand. Enter your security code on the checkout page each time.", "hint"));
+  panel.append(el("p", "Add cards by hand. You can choose to save a security code separately for each card in this browser.", "hint"));
   const mode = el("select", "", "text-input");
   mode.setAttribute("aria-label", "Save addresses");
   for (const [value, label] of [["manual", "Add by hand"], ["ask", "Ask before saving"], ["auto", "Save with Undo"]]) {
@@ -110,12 +110,13 @@ async function settings() {
   panel.append(el("h2", "Save addresses"), mode, el("p", "Works on compatible HTTPS forms with address filling on and one vault unlocked.", "hint"));
 }
 
-async function fill(tab, selected, kind, purpose, openedId) {
+async function fill(tab, selected, kind, purpose, openedId, includeCode = false) {
+  const current = generation;
   const origin = tab.url.origin;
   async function verify() {
     const live = await tabNow();
     const p = await preferences(tab.url.hostname);
-    if (owner !== openedId || live?.id !== tab.id || live.url.href !== tab.url.href || p.blocked ||
+    if (current !== generation || owner !== openedId || live?.id !== tab.id || live.url.href !== tab.url.href || p.blocked ||
         !(kind === "card" ? p.cards : p.addresses)) throw new Error("Page changed");
     await active(openedId);
   }
@@ -138,17 +139,56 @@ async function fill(tab, selected, kind, purpose, openedId) {
       try {
         const item = await readItem(openedId, selected);
         await verify();
-        if (!finished && item.kind === kind) port.postMessage({ stage: "fill", origin, ...forFill(item, purpose) });
+        if (!finished && current === generation && item.kind === kind) {
+          port.postMessage({ stage: "fill", origin, includeCode, ...forFill(item, purpose, includeCode) });
+        }
       } catch { finish(false); }
     });
-    port.postMessage({ stage: "check", origin, kind, purpose });
+    port.postMessage({ stage: "check", origin, kind, purpose, includeCode });
   });
-  if (owner === openedId) notice(done ? "Filled. Review the form before submitting." : "No compatible form. Check the page and try again.");
+  if (owner === openedId && generation === current) notice(done ? "Filled. Review the form before submitting." : "No compatible form. Check the page and try again.");
+}
+
+async function copyCard(openedId, record, field) {
+  const current = generation;
+  const item = await readItem(openedId, record);
+  if (current !== generation || owner !== openedId || item.kind !== "card" || !item[field]) return;
+  await navigator.clipboard.writeText(item[field]);
+  if (current === generation) notice(field === "securityCode" ? "Security code copied." : "Card number copied.");
+}
+
+function codeChoice(form, hasCode) {
+  const choice = el("label", "", "wallet-choice");
+  const optIn = el("input");
+  optIn.type = "checkbox";
+  optIn.checked = hasCode;
+  choice.append(optIn, document.createTextNode("Save security code on this device"));
+  const label = el("label", "Security code");
+  const code = el("input", "", "text-input");
+  code.type = "password";
+  code.inputMode = "numeric";
+  code.autocomplete = "off";
+  code.placeholder = hasCode ? "Leave blank to keep the saved code" : "3 or 4 digits";
+  code.spellcheck = false;
+  label.append(code);
+  const hint = el("p", "", "hint");
+  function update() {
+    code.value = "";
+    label.hidden = code.disabled = !optIn.checked;
+    hint.textContent = !optIn.checked && hasCode ? "Saving will remove the security code." :
+      "Encrypted in this browser only. Your clipboard may sync copied values.";
+  }
+  update();
+  optIn.onchange = update;
+  form.append(choice, label, hint);
+  return code;
 }
 
 async function editor(kind, record) {
   const openedId = owner;
   const values = record ? await readItem(openedId, record) : {};
+  const hasCode = !!values.securityCode;
+  delete values.securityCode;
   if (!openedId || owner !== openedId) return;
   show((record ? "Edit " : "Add ") + kind, wallet);
   const form = el("form");
@@ -166,24 +206,33 @@ async function editor(kind, record) {
     label.append(input);
     form.append(label);
   }
+  const code = kind === "card" ? codeChoice(form, hasCode) : null;
   const save = el("button", "Save " + kind, "btn btn-primary");
   save.type = "submit";
   form.append(save);
   form.onsubmit = async e => {
     e.preventDefault();
     if (save.disabled) return;
-    let item;
-    try { item = cleanItem(kind, Object.fromEntries(new FormData(form))); }
-    catch (err) { notice(err.message); return; }
     save.disabled = true;
     try {
+      const input = Object.fromEntries(new FormData(form));
+      if (code && !code.disabled) {
+        input.securityCode = code.value;
+        if (!code.value && hasCode && input["cc-number"].replace(/[ -]/g, "") === values["cc-number"]) {
+          // A saved code never goes into the editor DOM. Re-read the original
+          // record only if the user kept both the card number and the opt-in.
+          input.securityCode = (await readItem(openedId, record)).securityCode;
+        }
+      }
+      let item;
+      try { item = cleanItem(kind, input); }
+      catch (err) { notice(err.message); return; }
       await writeItem(openedId, record, item);
       if (owner === openedId) await wallet();
     } catch { notice("Could not save. Reopen the wallet and try again."); }
     finally { save.disabled = false; }
   };
   panel.append(form);
-  if (kind === "card") panel.append(el("p", "Never enter a security code here. Cards stay in this browser.", "hint"));
   if (record) panel.append(button("Delete " + kind, () => {
     show("Delete this " + kind + "?", wallet);
     panel.append(button("Delete permanently", async () => {
@@ -226,10 +275,18 @@ async function wallet() {
       if (item.kind !== kind) continue;
       const row = el("div", "", "wallet-row");
       const record = { id, iv };
-      row.append(el("span", kind === "card" ? "•••• " + item["cc-number"].slice(-4) : item["address-line1"]));
+      row.append(el("span", kind === "card" ? "•••• " + item.lastFour : item["address-line1"]));
       if (enabled && on) row.append(button("Fill", () => fill(tab, record, kind, kind === "card" ? "billing" : purpose.value, openedId), "link-btn"));
+      if (enabled && on && item.hasCode) row.append(button("Fill with code", () => fill(tab, record, kind, "billing", openedId, true), "link-btn"));
       row.append(button("Edit", () => editor(kind, record), "link-btn"));
-      panel.append(row);
+      if (kind === "card") {
+        const card = el("div", "", "wallet-card");
+        const actions = el("div", "", "wallet-copy");
+        actions.append(button("Copy number", () => copyCard(openedId, record, "cc-number"), "link-btn"));
+        if (item.hasCode) actions.append(button("Copy security code", () => copyCard(openedId, record, "securityCode"), "link-btn"));
+        card.append(row, actions);
+        panel.append(card);
+      } else panel.append(row);
     }
   }
   panel.append(button("Settings", settings));

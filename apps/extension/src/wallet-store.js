@@ -19,7 +19,11 @@ export async function records(openedId) {
     if (!name.startsWith(root)) continue;
     const id = name.slice(root.length);
     const data = await decryptEntry(keys, aad(id), blob);
-    items.push({ id, iv: blob.iv, item: cleanItem(data.kind, data) });
+    // Listing cards needs only a suffix and the available actions.
+    const item = cleanItem(data.kind, data);
+    items.push({ id, iv: blob.iv, item: item.kind === "card"
+      ? { kind: "card", lastFour: item["cc-number"].slice(-4), hasCode: !!item.securityCode }
+      : item });
   }
   await active(openedId);
   return items;

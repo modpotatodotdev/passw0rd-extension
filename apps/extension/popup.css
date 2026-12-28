@@ -404,6 +404,10 @@ body {
 .wallet-row, .wallet-choice { display: flex; align-items: center; gap: 10px; }
 .wallet-row > :first-child { margin-right: auto; }
 .wallet-row .link-btn { width: auto; flex-shrink: 0; }
+.wallet-card { padding: 10px 12px; border-radius: 10px; background: var(--paper); }
+.wallet-card .wallet-row { flex-wrap: wrap; font-weight: 600; }
+.wallet-copy { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; font-size: 14px; }
+.wallet-card .link-btn { min-height: 26px; }
 .wallet-choice { cursor: pointer; min-height: 28px; }
 .wallet-choice input { width: 17px; height: 17px; flex-shrink: 0; accent-color: var(--action); }
 .wallet-status:empty { display: none; }

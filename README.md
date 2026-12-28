@@ -43,7 +43,8 @@ Choose **Open another vault** to use more than one master password in the same a
 
 **Wallet** is optional. Turn on address or payment card filling in Settings, unlock a vault, then add an item. These items stay encrypted in this browser under the chosen vault's key. They do not sync or go into password exports. Keep another copy. Removing the extension can erase them. Delete them individually under **Edit** before losing access to that vault.
 
-- Cards must be entered by hand. Enter the security code directly at checkout each time. Use synthetic cards when testing this build.
+- Use synthetic cards for testing. Add each card by hand. **Save security code on this device** starts off for every card. If you select it, enter the 3 or 4 digits yourself. The code is encrypted with that local card. To remove it, edit the card, clear the checkbox and save.
+- **Fill** omits the code. **Fill with code** includes it only when the page has a matching security code field. If the form is incompatible, nothing is filled. You can also choose **Copy number** or **Copy security code**. Other apps and clipboard history can read copied values.
 - Addresses default to manual entry. You can ask to save or enable automatic saving with **Undo**. This requires one unlocked vault and a compatible address form without payment or password fields.
 - Check the destination shown in the toolbar, then choose **Fill**. The site can read the values immediately. The extension never submits the order. Filling requires one clearly marked HTTPS form in the top page. Card forms must use POST. Embedded payment frames and cross-site forms are intentionally skipped.
 

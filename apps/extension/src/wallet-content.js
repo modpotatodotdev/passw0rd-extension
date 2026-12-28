@@ -17,10 +17,22 @@ const sameAction = form => {
   } catch { return false; }
 };
 
-function targets(kind, purpose) {
+function codeTarget(field, tokens, hints) {
+  if (!(field instanceof HTMLInputElement) || !["text", "tel", "password"].includes(field.type)) return false;
+  if (!/^(?:section-\S+ )?(?:billing )?cc-csc$/.test(tokens.join(" "))) return false;
+  if (/password|passcode|onetime|otp|pin|cardnumber|ccnum|postal|zipcode|username/i.test(hints)) return false;
+  // A code must be visible and reachable in this document, even when a
+  // checkout overlays the original form with another payment widget.
+  const r = field.getBoundingClientRect();
+  return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === field;
+}
+
+function targets(kind, purpose, includeCode) {
+  if (includeCode && (kind !== "card" || purpose !== "billing")) return null;
   const names = new Set((kind === "card" ? cardFields : addressFields).map(([key]) => key));
   if (kind === "card") { names.add("cc-exp-month"); names.add("cc-exp-year"); }
   else names.add("street-address");
+  if (includeCode) names.add("cc-csc");
   const found = [];
   for (const form of document.querySelectorAll("form")) {
     if (!sameAction(form)) continue;
@@ -29,15 +41,17 @@ function targets(kind, purpose) {
     const fields = new Map();
     for (const f of Element.prototype.querySelectorAll.call(form, 'input[autocomplete],textarea[autocomplete],select[autocomplete]')) {
       if (f.form !== form || !visible(f)) continue;
-      if (f instanceof HTMLInputElement && !["text","email","tel","number"].includes(f.type)) continue;
       const tokens = get(f, "autocomplete").trim().toLowerCase().split(/\s+/);
       const key = tokens.at(-1);
       if (!names.has(key) || tokens.some(t => t === "billing" || t === "shipping") && !tokens.includes(purpose)) continue;
+      if (key !== "cc-csc" && f instanceof HTMLInputElement && !["text","email","tel","number"].includes(f.type)) continue;
       if (key === "cc-number" && !(f instanceof HTMLInputElement)) continue;
       if (tokens.slice(0, -1).some(t => !/^section-.+|^(shipping|billing|home|work|mobile)$/.test(t))) continue;
       const label = [...(f.labels ?? [])].map(l => l.textContent).join(" ");
       const hints = [get(f, "id"), get(f, "name"), get(f, "placeholder"), get(f, "aria-label"), label].join(" ").replace(/[^a-z0-9]/gi, "");
-      if (/cvv|cvc|cvn|cav2|cardverification|securitycode|cardpin|cardcode|password|onetimecode/i.test(hints)) continue;
+      if (key === "cc-csc") {
+        if (!codeTarget(f, tokens, hints)) return null;
+      } else if (/cvv|cvc|cvn|cav2|cardverification|securitycode|cardpin|cardcode|password|onetimecode/i.test(hints)) continue;
       if (kind === "address" && /cardnumber|ccnum|ccsecurity/i.test(hints)) continue;
       if (fields.has(key)) return null;
       fields.set(key, f);
@@ -46,7 +60,14 @@ function targets(kind, purpose) {
       found.push({ fields, form });
     }
   }
-  return found.length === 1 ? found[0] : null;
+  if (found.length !== 1) return null;
+  if (includeCode) {
+    const { fields } = found[0];
+    const code = fields.get("cc-csc");
+    const section = f => get(f, "autocomplete").trim().toLowerCase().split(/\s+/).find(t => t.startsWith("section-"));
+    if (!code || section(code) !== section(fields.get("cc-number"))) return null;
+  }
+  return found[0];
 }
 
 function fill({ fields, form }, data) {
@@ -59,7 +80,8 @@ function fill({ fields, form }, data) {
       const choice = [...f.options].find(o => !o.disabled && [o.value, o.label].some(v => v.toLowerCase() === value.toLowerCase()));
       if (!choice || (f.value && f.value !== choice.value)) continue;
       value = choice.value;
-    } else if ((f.maxLength > 0 && value.length > f.maxLength) || (f.value && f.value !== value)) return false;
+    } else if ((f.maxLength >= 0 && value.length > f.maxLength) ||
+        (name === "cc-csc" && f.minLength > value.length) || (f.value && f.value !== value)) return false;
     planned.push([f, value]);
   }
   if (!planned.length || !sameAction(form) || (data.kind === "card" && !planned.some(([f]) => f === fields.get("cc-number")))) return false;
@@ -88,7 +110,7 @@ chrome.runtime.onConnect?.addListener(port => {
       if (!eligible() || message.origin !== location.origin) return port.postMessage({ ok: false });
       const p = await preferences(location.hostname);
       if (p.blocked || !(message.kind === "card" ? p.cards : p.addresses)) return port.postMessage({ ok: false });
-      const match = targets(message.kind, message.purpose);
+      const match = targets(message.kind, message.purpose, message.includeCode);
       if (!match || !eligible()) return port.postMessage({ ok: false });
       if (message.stage === "check" && !request) {
         request = { ...message, ...match, at: performance.now() };
@@ -98,6 +120,7 @@ chrome.runtime.onConnect?.addListener(port => {
       request = null;
       if (message.stage !== "fill" || !previous || previous.form !== match.form ||
           previous.purpose !== message.purpose || previous.kind !== message.kind ||
+          previous.includeCode !== message.includeCode || message.includeCode !== !!message["cc-csc"] ||
           previous.fields.size !== match.fields.size || performance.now() - previous.at > 4000 ||
           [...previous.fields].some(([key, el]) => match.fields.get(key) !== el)) return port.postMessage({ ok: false });
       port.postMessage({ ok: fill(match, message) });
