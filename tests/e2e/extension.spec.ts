@@ -365,12 +365,38 @@ test("site exceptions and login preferences suppress prompts, and Lock all clear
   await expect(popup.getByPlaceholder("Master password", { exact: true })).toBeVisible();
   await expect(popup.getByRole("button", { name: "Wallet" })).toHaveCount(0);
   await expect(popup.getByRole("button", { name: "Settings" })).toBeVisible();
-  await expect.poll(() => stored("passw0rd_pending_save")).toBeUndefined();
+  // The typed login outlives the lock, but nothing about it is decided any more.
+  const afterLock = await stored("passw0rd_pending_save");
+  expect(afterLock).toMatchObject({ username: "cancel@shop.example", password: "pending at lock", wanted: false, targets: {} });
+  await popup.evaluate(() => chrome.storage.session.remove("passw0rd_pending_save"));
   expect(await stored("passw0rd_first_step")).toBeUndefined();
   expect(await stored("passw0rd_vault")).toBeUndefined();
   await popup.getByPlaceholder("Master password", { exact: true }).fill(MASTER);
   await popup.getByRole("button", { name: "Unlock" }).click();
   await expect(popup.locator(".entry-title")).toHaveCount(3);
+});
+
+test("an entry that cannot be read does not stop the others being filled", async () => {
+  // A copy under another id fails authentication, as a damaged entry would.
+  const key = "passw0rd_local_v2";
+  const before = await popup.evaluate(async (k) => (await chrome.storage.local.get(k))[k], key);
+  const damaged = JSON.parse(before);
+  for (const vault of Object.values<any>(damaged.vaults)) {
+    if (vault.entries.length) vault.entries.push({ ...vault.entries[0], id: crypto.randomUUID() });
+  }
+  await popup.evaluate(([k, v]) => chrome.storage.local.set({ [k]: v }), [key, JSON.stringify(damaged)]);
+
+  const url = popup.url();
+  await site.bringToFront();
+  await site.goto(SITE);
+  await openPopupOver(site);
+  const closed = popup.waitForEvent("close").catch(() => {});
+  await popup.getByRole("button", { name: "Fill into this page" }).first().click();
+  await expect(site.locator("#p")).not.toHaveValue("");
+  await closed;
+  popup = await context.newPage();
+  await popup.goto(url);
+  await popup.evaluate(([k, v]) => chrome.storage.local.set({ [k]: v }), [key, before]);
 });
 
 test("a page that only looks like the site, a lock halfway, and a new account", async () => {
@@ -408,11 +434,12 @@ test("a page that only looks like the site, a lock halfway, and a new account", 
   await expect.poll(() => stored("passw0rd_pending_save"), { timeout: 8000 }).toBeUndefined();
   expect(await stored("passw0rd_vault")).toBeUndefined();
 
-  // Someone else signs in: the login waiting for an unlock is wiped with the old account.
+  // Someone else signs in: a login waiting for an unlock has to be asked about again.
   await popup.evaluate(async () => {
     await chrome.storage.local.set({ passw0rd_local_mode: "false" });
     await chrome.storage.session.set({ passw0rd_pending_save: { id: "x", at: Date.now(), wanted: true, url: "https://shop.example", hostname: "shop.example", username: "a", password: "b" } });
     await chrome.cookies.set({ url: "https://api.usepassw0rd.com/", name: "__Host-passw0rd_session", value: "someone-else", path: "/", secure: true });
   });
-  await expect.poll(() => stored("passw0rd_pending_save")).toBeUndefined();
+  await expect.poll(async () => (await stored("passw0rd_pending_save"))?.id).not.toBe("x");
+  expect(await stored("passw0rd_pending_save")).toMatchObject({ password: "b", wanted: false, targets: {} });
 });

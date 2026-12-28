@@ -33,17 +33,17 @@ Click a login field to pick a saved account. Click a new password field to gener
 
 ![The passw0rd menu offers two example logins below an email field.](docs/fill.png)
 
-### Trying the 0.5 source build
+### Several vaults, settings and Wallet
 
 Choose **Open another vault** to use more than one master password in the same account. Choose the active vault in the toolbar. Only that vault suggests logins. Pick a destination when saving with more than one vault open. You can lock them individually or together. Changing accounts closes all open vaults.
 
-**Refresh** checks for edits from other devices. Before filling, the extension checks that the selected login is current. If a remote vault cannot be reached, reconnect and retry. Updating a synced login requires the server with revision checks. Local vaults work offline.
+**Refresh** checks for edits from other devices. Before filling, the extension checks that the selected login is current. If the service can't be reached, it fills the copy it already has. Saving a change to a synced login needs a connection. Local vaults work offline.
 
 **Settings** lets you hide field suggestions, stop save prompts, or turn passw0rd off for an exact host. To use the toolbar alongside another password manager, turn off both suggestions and save prompts.
 
 **Wallet** is optional. Turn on address or payment card filling in Settings, unlock a vault, then add an item. These items stay encrypted in this browser under the chosen vault's key. They do not sync or go into password exports. Keep another copy. Removing the extension can erase them. Delete them individually under **Edit** before losing access to that vault.
 
-- Use synthetic cards for testing. Add each card by hand. **Save security code on this device** starts off for every card. If you select it, enter the 3 or 4 digits yourself. The code is encrypted with that local card. To remove it, edit the card, clear the checkbox and save.
+- Add each card by hand. **Save security code on this device** starts off for every card. If you select it, enter the 3 or 4 digits yourself. The code is encrypted with that local card. To remove it, edit the card, clear the checkbox and save.
 - **Fill** omits the code. **Fill with code** includes it only when the page has a matching security code field. If the form is incompatible, nothing is filled. You can also choose **Copy number** or **Copy security code**. Other apps and clipboard history can read copied values.
 - Addresses default to manual entry. You can ask to save or enable automatic saving with **Undo**. This requires one unlocked vault and a compatible address form without payment or password fields.
 - Check the destination shown in the toolbar, then choose **Fill**. The site can read the values immediately. The extension never submits the order. Filling requires one clearly marked HTTPS form in the top page. Card forms must use POST. Embedded payment frames and cross-site forms are intentionally skipped.

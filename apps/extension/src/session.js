@@ -1,7 +1,7 @@
 // What the popup and the background script share: where the open vault is kept, and the
 // way to the backend it came from. Content scripts never import this.
 
-import { ApiClient, LocalBackend, RemoteBackend, resumeVault } from "@passw0rd/client";
+import { ApiClient, ApiError, LocalBackend, RemoteBackend, resumeVault } from "@passw0rd/client";
 
 const API_URL = "__API_URL__"; // replaced at build time
 export const SESSION_COOKIE = "__Host-passw0rd_session";
@@ -96,9 +96,17 @@ async function locked(remaining) {
   // A full session quota must never prevent a lock. Free the secrets before
   // allocating the epoch or clearing the badge.
   const cached = await write(remaining);
-  await chrome.storage.session.remove([PENDING, FIRST_STEP]);
+  await chrome.storage.session.remove(FIRST_STEP);
+  // A login waiting to be saved stays, because unlocking or signing in is often how
+  // someone gets to save it. It has to be asked about again: the new id cancels a save
+  // on its way and the buttons already shown, and no destination stays pinned.
+  const pending = await readSession(PENDING);
+  const kept = !!pending && await chrome.storage.session
+    .set({ [PENDING]: { ...pending, id: crypto.randomUUID(), wanted: false, conflict: false, targets: {} } })
+    .then(() => true, () => false);
+  if (!kept) await chrome.storage.session.remove(PENDING);
   await chrome.storage.session.set({ [EPOCH]: crypto.randomUUID() });
-  await chrome.action.setBadgeText({ text: "" });
+  if (!kept) await chrome.action.setBadgeText({ text: "" });
   return cached;
 }
 
@@ -167,15 +175,23 @@ export const cacheEntries = (target, entries, refresh = false) => withSession(as
 });
 
 export async function refreshVault(target) {
+  // An entry that cannot be read is left out. It must not stop the others being used.
   const vault = await resumeVault(await backend(target.owner), target.keys);
-  if (vault.unreadable) throw new Error("Some entries could not be read. Check the vault on your other device.");
   const latest = await cacheEntries(target, listOf(vault), true);
   return latest?.openedId === target.openedId ? latest : null;
 }
 
 /** Never substitute a changed login for the one the user saw and selected. */
 export async function freshLogin(cached, selected) {
-  const latest = await refreshVault(cached);
+  let latest;
+  try {
+    latest = await refreshVault(cached);
+  } catch (err) {
+    // Offline, or the service is down: the copy on screen is the newest there is.
+    if (!(err instanceof ApiError) || (err.status !== 0 && err.status < 500)) throw err;
+    const seen = cached.entries.find((e) => e.id === selected.id && e.revision === selected.revision && isLogin(e));
+    return seen && await keepVault(cached) ? seen : null;
+  }
   const entry = latest?.entries.find((e) => e.id === selected.id && isLogin(e));
   if (!entry || entry.revision !== selected.revision || !await keepVault(latest)) return null;
   return entry;

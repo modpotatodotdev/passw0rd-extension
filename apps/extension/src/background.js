@@ -29,7 +29,8 @@ void chrome.storage.session.setAccessLevel?.({ accessLevel: "TRUSTED_CONTEXTS" }
 
 chrome.runtime.onInstalled.addListener(() => chrome.storage.local.remove(["passw0rd_token", "passw0rd_multiformat_gen"]));
 
-// A cookie change invalidates every vault and any pending save for this account.
+// Signed out, expired, or signed in to another account: every open vault goes with it. A
+// login waiting to be saved stays, but whoever signs in next is asked about it again.
 chrome.cookies.onChanged.addListener(async ({ cookie, removed, cause }) => {
   if (cookie.name !== SESSION_COOKIE || cookie.domain !== API_HOST) return;
   if (removed && cause === "overwrite") return; // the matching "set" event follows
@@ -243,7 +244,6 @@ async function save(id, update, target) {
   const original = pending.targets[dest.openedId];
   try {
     const vault = await resumeVault(await backend(dest.owner), dest.keys);
-    if (vault.unreadable) return { error: "Some logins could not be read. Check your vault before saving." };
     const entries = listOf(vault);
     const old = savedLogin(entries, pending);
     if (old?.id !== original?.id || old?.revision !== original?.revision) return conflict(pending, dest, entries);
@@ -251,7 +251,7 @@ async function save(id, update, target) {
       const next = await changePending(id, (p) => { p.wanted = false; });
       return next ? { changed: await describe(next, target) } : expired();
     }
-    // A lock or account change cancels saves still waiting for this read.
+    // A lock or account change gives the login a new id, which cancels a save waiting here.
     if ((await readPending())?.id !== id || !(await preferences(pending.hostname)).save) return expired();
     if (old) {
       const { entry } = vault.items().find((i) => i.id === old.id);
@@ -276,7 +276,7 @@ async function save(id, update, target) {
     if (err instanceof ApiError && err.status === 401) return { error: "You are signed out. Sign in at usepassw0rd.com, then save it from the toolbar." };
     if (err instanceof ApiError && [404, 409].includes(err.status)) {
       const fresh = await resumeVault(await backend(dest.owner), dest.keys).catch(() => null);
-      if (fresh && !fresh.unreadable) return conflict(pending, dest, listOf(fresh));
+      if (fresh) return conflict(pending, dest, listOf(fresh));
       return { error: "This login changed. Refresh your vault before saving." };
     }
     if (err instanceof ApiError && err.status === 428) return { error: "This server cannot check for conflicting changes yet. Try again later." };

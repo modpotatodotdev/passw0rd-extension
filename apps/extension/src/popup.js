@@ -110,7 +110,7 @@ async function refresh() {
   } catch (err) {
     if (cached.openedId !== activeId) return;
     $("sync-status").textContent = "Refresh failed";
-    note(err.status === 401 ? "Your session expired. Sign in again." : "Showing saved data. Check your connection and refresh before filling.");
+    note(err.status === 401 ? "Your session expired. Sign in again." : "Showing saved data. Check your connection.");
     if (err.status === 401) await lockVault();
   } finally {
     button.disabled = false;

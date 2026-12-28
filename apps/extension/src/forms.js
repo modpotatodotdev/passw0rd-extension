@@ -18,9 +18,11 @@ const isCode = (field) => hint(field).includes("one-time-code") || /(^|[\s_-])(o
 // payment field through the login or generator paths, even as a username.
 function payment(field) {
   if (/\bcc-/.test(hint(field))) return true;
-  const label = [...(field.labels ?? [])].map(l => l.textContent).join(" ");
-  const text = (words(field) + " " + label).replace(/[^a-z0-9]/gi, "");
-  if (/cvv|cvc|cvn|cav2|cardverification|securitycode|cardnumber|cardpin|ccnum|cardcode/i.test(text)) return true;
+  // One attribute at a time, and never the class: joined text finds "cvc" in a
+  // generated class name and "ccnum" in "acc-num".
+  const texts = ["id", "name", "placeholder", "aria-label", "data-testid"].map((a) => attribute.call(field, a) ?? "");
+  for (const l of field.labels ?? []) texts.push(l.textContent);
+  if (texts.some((t) => /cvv|cvc|cvn|cav2|cardverification|securitycode|cardnumber|cardpin|(?<!a)ccnum|cardcode/.test(t.toLowerCase().replace(/[^a-z0-9]/g, "")))) return true;
   if (field.type !== "password" && !knownPasswords.has(field)) return false;
   const form = field.form;
   return (field.maxLength > 0 && field.maxLength <= 4) ||
