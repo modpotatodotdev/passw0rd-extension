@@ -24,7 +24,8 @@ const openOn = async (route: string) => {
   await expect(popup.getByText("Fill on https://shop.example")).toBeVisible();
 };
 
-test.describe.configure({ mode: "serial", timeout: 60_000 });
+// The unsafe-target tests visit fifteen pages each. That takes about 50 s on a fast PC.
+test.describe.configure({ mode: "serial", timeout: 180_000 });
 test.beforeAll(async () => {
   profile = mkdtempSync(path.join(tmpdir(), "passw0rd-wallet-"));
   const copy = path.join(profile, "extension");
