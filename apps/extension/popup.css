@@ -69,10 +69,14 @@ body {
 }
 
 .header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
   padding: 16px 16px 4px;
 }
 
 .header h1 {
+  margin-right: auto;
   font-size: 22px;
   font-weight: 700;
   line-height: 1;
@@ -185,6 +189,50 @@ body {
   margin-bottom: 8px;
 }
 
+.vault-controls,
+.vault-status,
+#save-destination,
+.footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.header .link-btn,
+.vault-controls .link-btn,
+.vault-status .link-btn,
+.footer-actions .btn {
+  margin: 0;
+}
+
+.vault-status {
+  justify-content: space-between;
+  margin: 6px 0 10px;
+  font-size: 14px;
+  color: var(--soft);
+}
+
+.vault-controls select,
+#save-vault {
+  flex: 1;
+  min-height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 4px 10px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+}
+
+#save-destination {
+  margin-bottom: 8px;
+}
+
+#save-warning {
+  font-weight: 600;
+}
+
 /* Something the user has to decide or know. */
 .save-prompt,
 .fill-note {
@@ -222,9 +270,13 @@ body {
 }
 
 .entries-list {
-  max-height: 280px;
+  max-height: 250px;
   margin-inline: -8px;
   overflow-y: auto;
+}
+
+#vault-view.has-prompt .entries-list {
+  max-height: 96px;
 }
 
 .entry-item {
@@ -338,3 +390,25 @@ body {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+.wallet:not([hidden]), .wallet form {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  overflow-wrap: anywhere;
+}
+.wallet h1 { font-size: 20px; letter-spacing: -.03em; }
+.wallet h2 { font-size: 16px; }
+.wallet .hint, .wallet .text-input, .wallet .link-btn { margin: 0; }
+.wallet .text-input { display: block; width: 100%; margin-top: 3px; }
+.wallet-row, .wallet-choice { display: flex; align-items: center; gap: 10px; }
+.wallet-row > :first-child { margin-right: auto; }
+.wallet-row .link-btn { width: auto; flex-shrink: 0; }
+.wallet-card { padding: 10px 12px; border-radius: 10px; background: var(--paper); }
+.wallet-card .wallet-row { flex-wrap: wrap; font-weight: 600; }
+.wallet-copy { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; font-size: 14px; }
+.wallet-card .link-btn { min-height: 26px; }
+.wallet-choice { cursor: pointer; min-height: 28px; }
+.wallet-choice input { width: 17px; height: 17px; flex-shrink: 0; accent-color: var(--action); }
+.wallet-status:empty { display: none; }
+.wallet-origin, .wallet-status { font-weight: 600; background: var(--paper); padding: 8px; border-radius: 6px; }

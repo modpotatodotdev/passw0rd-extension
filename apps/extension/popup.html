@@ -10,6 +10,8 @@
   <div id="app">
     <header class="header">
       <h1>passw0rd</h1>
+      <button id="wallet-btn" class="link-btn" type="button" style="display: none;">Wallet</button>
+      <button id="settings-btn" class="link-btn" type="button">Settings</button>
     </header>
 
     <!-- Not authenticated state -->
@@ -22,6 +24,7 @@
         Use without an account
       </button>
       <p class="hint">Passwords stay in this browser and are not synced.</p>
+      <p class="hint">Using another password manager? Choose which prompts to show in Settings. Address and card filling start off.</p>
     </div>
 
     <!-- Master password unlock -->
@@ -42,12 +45,28 @@
         </form>
       </div>
       <p class="error-message" id="unlock-error" role="alert" style="display: none;"></p>
+      <p class="hint" id="wallet-intro" hidden>Use Settings to choose login prompts and turn on address or card filling for this browser.</p>
+      <button class="link-btn" id="back-btn" style="display: none;">Back to vault</button>
       <button class="link-btn" id="sign-out-btn">Sign out</button>
     </div>
 
     <!-- Authenticated vault view -->
     <div id="vault-view" class="view" style="display: none;">
+      <div class="vault-controls">
+        <label for="active-vault" class="sr-only">Active vault</label>
+        <select id="active-vault"></select>
+        <button class="link-btn" id="another-btn">Open another vault</button>
+      </div>
+      <div class="vault-status">
+        <span id="sync-status" role="status"></span>
+        <button class="link-btn" id="refresh-btn">Refresh</button>
+      </div>
       <div id="save-prompt" class="save-prompt" style="display: none;">
+        <div id="save-destination">
+          <label for="save-vault">Save to</label>
+          <select id="save-vault"></select>
+        </div>
+        <p id="save-warning" class="save-prompt-text" role="alert" style="display: none;">This login changed since you typed it. Review the latest version before saving again.</p>
         <div id="save-prompt-text" class="save-prompt-text"></div>
         <div class="save-prompt-actions">
           <button class="btn btn-primary" id="save-prompt-save-btn">Save</button>
@@ -64,6 +83,7 @@
       </div>
       <div class="footer-actions">
         <button class="btn btn-secondary" id="lock-btn">Lock</button>
+        <button class="btn btn-secondary" id="lock-all-btn" style="display: none;">Lock all</button>
       </div>
     </div>
 

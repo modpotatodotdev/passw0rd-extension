@@ -3,6 +3,7 @@
 import { DEFAULT_KDF_PARAMS, fromBase64, generateKdfSalt, toBase64, type KdfParams } from "@passw0rd/crypto";
 import type { LegacyEntry, StoredEntry, VaultResponse } from "@passw0rd/types";
 import { ApiClient, ApiError } from "./api";
+import { checkRevision } from "./revision";
 
 export type BlobEntry = Pick<StoredEntry, "id" | "ciphertext" | "iv">;
 
@@ -14,8 +15,8 @@ export interface VaultBackend {
   createVault(tag: string, salt: string, keyCheck: string): Promise<void>;
   deleteVault(tag: string): Promise<void>;
   addEntries(tag: string, entries: BlobEntry[]): Promise<void>;
-  updateEntry(tag: string, id: string, blob: Pick<BlobEntry, "ciphertext" | "iv">): Promise<void>;
-  deleteEntry(tag: string, id: string): Promise<void>;
+  updateEntry(tag: string, id: string, blob: Pick<BlobEntry, "ciphertext" | "iv">, revision: string): Promise<void>;
+  deleteEntry(tag: string, id: string, revision: string): Promise<void>;
   listLegacy(): Promise<LegacyEntry[]>;
   /** Atomically stores v2 entries and removes the v1 rows they replace. */
   migrate(tag: string, entries: BlobEntry[], deleteLegacyIds: string[]): Promise<void>;
@@ -70,11 +71,11 @@ export class RemoteBackend implements VaultBackend {
     }
     for (const batch of chunks(entries, BATCH_SIZE)) await this.api.createEntries(tag, batch);
   }
-  async updateEntry(tag: string, id: string, blob: Pick<BlobEntry, "ciphertext" | "iv">) {
-    await this.api.updateEntry(tag, id, blob);
+  async updateEntry(tag: string, id: string, blob: Pick<BlobEntry, "ciphertext" | "iv">, revision: string) {
+    await this.api.updateEntry(tag, id, blob, revision);
   }
-  async deleteEntry(tag: string, id: string) {
-    await this.api.deleteEntry(tag, id);
+  async deleteEntry(tag: string, id: string, revision: string) {
+    await this.api.deleteEntry(tag, id, revision);
   }
   async listLegacy() {
     return (await this.api.legacyEntries()).entries;
@@ -157,6 +158,18 @@ interface LocalV1Entry {
 
 const nowSecs = () => Math.floor(Date.now() / 1000);
 
+// One JSON value holds every local vault. Serialize the entire read-modify-write
+// across same-origin tabs and workers, including first-time salt creation. Without
+// Web Locks this can only coordinate clients in the same JS context.
+let localWrites = Promise.resolve();
+async function exclusive<T>(task: () => Promise<T>): Promise<T> {
+  const locks = globalThis.navigator?.locks;
+  if (locks) return await locks.request(LOCAL_V2_KEY, task);
+  const result = localWrites.then(task);
+  localWrites = result.then(() => undefined, () => undefined);
+  return result;
+}
+
 export class LocalBackend implements VaultBackend {
   declare private readonly store: KeyValueStore;
   constructor(store: KeyValueStore) {
@@ -166,13 +179,8 @@ export class LocalBackend implements VaultBackend {
 
   private async read(): Promise<LocalData> {
     const raw = await this.store.get(LOCAL_V2_KEY);
-    if (raw) {
-      try {
-        return JSON.parse(raw) as LocalData;
-      } catch {
-        // fall through to a fresh structure; the corrupt blob is left until the next write
-      }
-    }
+    // Never turn malformed storage into an empty vault on the next write.
+    if (raw !== null) return JSON.parse(raw) as LocalData;
     return {
       kdf: { salt: toBase64(generateKdfSalt()), ...DEFAULT_KDF_PARAMS },
       vaults: {},
@@ -180,6 +188,13 @@ export class LocalBackend implements VaultBackend {
   }
   private async write(d: LocalData) {
     await this.store.set(LOCAL_V2_KEY, JSON.stringify(d));
+  }
+  private mutate(edit: (d: LocalData) => void) {
+    return exclusive(async () => {
+      const d = await this.read();
+      edit(d);
+      await this.write(d);
+    });
   }
   private async legacyRaw(): Promise<LocalV1Entry[]> {
     const raw = await this.store.get(LOCAL_V1_KEY);
@@ -193,9 +208,11 @@ export class LocalBackend implements VaultBackend {
   }
 
   async getKdf() {
-    const d = await this.read();
-    if (!(await this.store.get(LOCAL_V2_KEY))) await this.write(d); // pin the salt on first use
-    return { salt: fromBase64(d.kdf.salt), params: { m: d.kdf.m, t: d.kdf.t, p: d.kdf.p } };
+    return exclusive(async () => {
+      const d = await this.read();
+      if ((await this.store.get(LOCAL_V2_KEY)) === null) await this.write(d);
+      return { salt: fromBase64(d.kdf.salt), params: { m: d.kdf.m, t: d.kdf.t, p: d.kdf.p } };
+    });
   }
   async listVaults() {
     const d = await this.read();
@@ -207,49 +224,52 @@ export class LocalBackend implements VaultBackend {
     return {
       vault: { tag, salt: v.salt, keyCheck: v.keyCheck, createdAt: v.createdAt },
       entries: [...v.entries].sort((a, b) => b.updatedAt - a.updatedAt),
+      conditionalWrites: true,
+      revisionRequired: true,
     };
   }
   async createVault(tag: string, salt: string, keyCheck: string) {
-    const d = await this.read();
-    if (d.vaults[tag]) throw new ApiError("Vault already exists", 409);
-    d.vaults[tag] = { salt, keyCheck, createdAt: nowSecs(), entries: [] };
-    await this.write(d);
+    await this.mutate((d) => {
+      if (d.vaults[tag]) throw new ApiError("Vault already exists", 409);
+      d.vaults[tag] = { salt, keyCheck, createdAt: nowSecs(), entries: [] };
+    });
   }
   async deleteVault(tag: string) {
-    const d = await this.read();
-    delete d.vaults[tag];
-    await this.write(d);
+    await this.mutate((d) => { delete d.vaults[tag]; });
   }
   private requireVault(d: LocalData, tag: string): LocalVault {
     const v = d.vaults[tag];
     if (!v) throw new ApiError("Vault not found", 404);
     return v;
   }
-  async addEntries(tag: string, entries: BlobEntry[]) {
-    const d = await this.read();
-    const v = this.requireVault(d, tag);
+  private append(v: LocalVault, entries: BlobEntry[]) {
     const t = nowSecs();
     for (const e of entries) {
       if (v.entries.some((x) => x.id === e.id)) throw new ApiError("Entry already exists", 409);
       v.entries.push({ id: e.id, ciphertext: e.ciphertext, iv: e.iv, createdAt: t, updatedAt: t });
     }
-    await this.write(d);
   }
-  async updateEntry(tag: string, id: string, blob: Pick<BlobEntry, "ciphertext" | "iv">) {
-    const d = await this.read();
-    const e = this.requireVault(d, tag).entries.find((x) => x.id === id);
-    if (!e) throw new ApiError("Entry not found", 404);
-    e.ciphertext = blob.ciphertext;
-    e.iv = blob.iv;
-    e.updatedAt = nowSecs();
-    await this.write(d);
+  async addEntries(tag: string, entries: BlobEntry[]) {
+    await this.mutate((d) => this.append(this.requireVault(d, tag), entries));
   }
-  async deleteEntry(tag: string, id: string) {
-    const d = await this.read();
-    const v = this.requireVault(d, tag);
-    if (!v.entries.some((x) => x.id === id)) throw new ApiError("Entry not found", 404);
-    v.entries = v.entries.filter((x) => x.id !== id);
-    await this.write(d);
+  async updateEntry(tag: string, id: string, blob: Pick<BlobEntry, "ciphertext" | "iv">, revision: string) {
+    await this.mutate((d) => {
+      const e = this.requireVault(d, tag).entries.find((x) => x.id === id);
+      if (!e) throw new ApiError("Entry not found", 404);
+      checkRevision(e.iv, revision);
+      if (e.iv === blob.iv) throw new ApiError("An update requires a fresh IV", 400);
+      e.ciphertext = blob.ciphertext;
+      e.iv = blob.iv;
+      e.updatedAt = nowSecs();
+    });
+  }
+  async deleteEntry(tag: string, id: string, revision: string) {
+    await this.mutate((d) => {
+      const v = this.requireVault(d, tag);
+      const index = v.entries.findIndex((x) => x.id === id);
+      checkRevision(v.entries[index]?.iv, revision);
+      v.entries.splice(index, 1);
+    });
   }
   async listLegacy(): Promise<LegacyEntry[]> {
     return (await this.legacyRaw()).map((e) => ({
@@ -262,20 +282,23 @@ export class LocalBackend implements VaultBackend {
     }));
   }
   async migrate(tag: string, entries: BlobEntry[], deleteLegacyIds: string[]) {
-    const d = await this.read();
-    const v = this.requireVault(d, tag);
-    const remaining = (await this.legacyRaw()).filter((e) => !deleteLegacyIds.includes(e.id));
-    const t = nowSecs();
-    for (const e of entries) {
-      v.entries.push({ id: e.id, ciphertext: e.ciphertext, iv: e.iv, createdAt: t, updatedAt: t });
-    }
-    // v2 data first, then the legacy rows: a crash in between leaves duplicates, never loss.
-    await this.write(d);
-    if (remaining.length > 0) await this.store.set(LOCAL_V1_KEY, JSON.stringify(remaining));
-    else await this.store.remove(LOCAL_V1_KEY);
+    await exclusive(async () => {
+      const d = await this.read();
+      const legacy = await this.legacyRaw();
+      const remaining = legacy.filter((e) => !deleteLegacyIds.includes(e.id));
+      if (legacy.length - remaining.length !== deleteLegacyIds.length) {
+        throw new ApiError("These entries were already upgraded", 409);
+      }
+      this.append(this.requireVault(d, tag), entries);
+      // v2 data first, then the legacy rows: a crash in between leaves duplicates, never loss.
+      await this.write(d);
+      await this.writeLegacy(remaining);
+    });
   }
   async deleteLegacy(id: string) {
-    const remaining = (await this.legacyRaw()).filter((e) => e.id !== id);
+    await exclusive(async () => this.writeLegacy((await this.legacyRaw()).filter((e) => e.id !== id)));
+  }
+  private async writeLegacy(remaining: LocalV1Entry[]) {
     if (remaining.length > 0) await this.store.set(LOCAL_V1_KEY, JSON.stringify(remaining));
     else await this.store.remove(LOCAL_V1_KEY);
   }

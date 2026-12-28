@@ -53,9 +53,10 @@ export class ApiClient {
     this.fetchImpl = opts.fetchImpl ?? ((...a) => globalThis.fetch(...a));
   }
 
-  async request<T>(method: string, path: string, body?: Json): Promise<T> {
+  async request<T>(method: string, path: string, body?: Json, revision?: string): Promise<T> {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (revision !== undefined) headers["X-Passw0rd-Revision"] = revision;
     const token = this.getToken ? await this.getToken() : null;
     if (token) headers.Authorization = `Bearer ${token}`;
 
@@ -142,7 +143,13 @@ export class ApiClient {
   // --- vaults ---
   kdf = () => this.request<KdfInfo>("GET", "/api/kdf");
   listVaults = () => this.request<VaultsList>("GET", "/api/vaults");
-  getVault = (tag: string) => this.request<VaultResponse>("GET", `/api/vaults/${tag}`);
+  private readonly conditionalVaults = new Set<string>();
+  getVault = async (tag: string) => {
+    const vault = await this.request<VaultResponse>("GET", `/api/vaults/${tag}`);
+    if (vault.conditionalWrites === true) this.conditionalVaults.add(tag);
+    else this.conditionalVaults.delete(tag);
+    return vault;
+  };
   createVault = (tag: string, salt: string, keyCheck: string) =>
     this.request<{ tag: string }>("PUT", `/api/vaults/${tag}`, { salt, keyCheck });
   deleteVault = (tag: string) => this.request<void>("DELETE", `/api/vaults/${tag}`);
@@ -150,9 +157,17 @@ export class ApiClient {
     this.request<{ id: string }>("POST", `/api/vaults/${tag}/entries`, e);
   createEntries = (tag: string, entries: Array<Pick<StoredEntry, "id" | "ciphertext" | "iv">>) =>
     this.request<{ created: number }>("POST", `/api/vaults/${tag}/entries/batch`, { entries });
-  updateEntry = (tag: string, id: string, e: Pick<StoredEntry, "ciphertext" | "iv">) =>
-    this.request<{ id: string }>("PUT", `/api/vaults/${tag}/entries/${id}`, e);
-  deleteEntry = (tag: string, id: string) => this.request<void>("DELETE", `/api/vaults/${tag}/entries/${id}`);
+  private conditionalPath(tag: string, id: string, revision: string): string {
+    if (!this.conditionalVaults.has(tag) || !revision) {
+      throw new ApiError("Refresh the vault on an updated passw0rd server before editing or deleting entries.", 428, "revision_required");
+    }
+    // A server rollback must fail closed even if it ignores the revision header.
+    return `/api/vaults/${tag}/entries/${id}/conditional`;
+  }
+  updateEntry = async (tag: string, id: string, e: Pick<StoredEntry, "ciphertext" | "iv">, revision: string) =>
+    this.request<{ id: string }>("PUT", this.conditionalPath(tag, id, revision), e, revision);
+  deleteEntry = async (tag: string, id: string, revision: string) =>
+    this.request<void>("DELETE", this.conditionalPath(tag, id, revision), undefined, revision);
   legacyEntries = () => this.request<{ entries: LegacyEntry[] }>("GET", "/api/legacy-entries");
   deleteLegacyEntry = (id: string) => this.request<void>("DELETE", `/api/legacy-entries/${id}`);
   migrateLegacy = (

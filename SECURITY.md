@@ -14,6 +14,8 @@ Please send security reports to [support@usepassw0rd.com](mailto:support@usepass
 
 ## Limits
 
+Wallet items are stored in the extension’s local storage, encrypted with your vault key. An optional security code must be entered in the toolbar for each card. Wallet items are excluded from password sync and exports. A site can read the code after you choose **Fill with code**. Copying a value exposes it to the system clipboard, which can keep history or sync between devices.
+
 Only fill on sites you trust. A page can read values filled into its forms. Suggestions are limited to the top-level page. In browsers without visibility tracking, including Firefox, the extension cannot detect every case where a page covers an in-page prompt. Use the toolbar popup if a page looks suspicious.
 
 Manual installations need manual updates. Download from [the official releases](https://github.com/modpotatodotdev/passw0rd-extension/releases) or build a reviewed tag yourself. A modified build has access to the passwords you enter into it.

@@ -109,6 +109,29 @@ test("logging in: shows the saved usernames, and one click fills the form", asyn
   await expect(page.locator("#p")).toHaveValue("secret-2");
 });
 
+test("another manager's login and generated password stay untouched", async ({ page }) => {
+  for (const [username, password] of [["other@mail.example", ""], ["", "other secret"]]) {
+    await load(page, LOG_IN, SAM);
+    await page.fill("#u", username);
+    await page.fill("#p", password);
+    await page.click("#p");
+    await settle(page);
+    await page.getByRole("button", { name: "sam@mail.example" }).click();
+    await expect(page.getByText("Clear the existing login before filling another.")).toBeVisible();
+    await expect(page.locator("#u")).toHaveValue(username);
+    await expect(page.locator("#p")).toHaveValue(password);
+  }
+  await load(page, SIGN_UP);
+  await page.fill("#p2", "already generated");
+  await page.click("#p1");
+  await settle(page);
+  await page.getByRole("button", { name: "Use this new password" }).click();
+  await expect(page.getByText("Clear the new password fields first")).toBeVisible();
+  await expect(page.locator("#p1")).toHaveValue("");
+  await expect(page.locator("#p2")).toHaveValue("already generated");
+  expect(await sent(page)).not.toContain("SAVE_CREDENTIAL_OFFER");
+});
+
 test("works out what a field is for", async ({ page }) => {
   // A log-in page that says "new-password" to stop autofill.
   await load(page, LOG_IN.replace('type="password"', 'type="password" autocomplete="new-password"'), SAM);
